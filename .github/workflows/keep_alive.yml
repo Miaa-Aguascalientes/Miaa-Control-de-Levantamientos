@@ -36,7 +36,7 @@ jobs:
             
             try {
               console.log('Navegando a la App MIAA...');
-              await page.goto('https://miaa-scada.streamlit.app', { 
+              await page.goto('https://control-de-levantamientos.streamlit.app', { 
                 waitUntil: 'networkidle', 
                 timeout: 60000 
               });

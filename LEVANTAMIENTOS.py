@@ -1809,7 +1809,6 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
     merged["en_misma_coord"] = conteo_coord.astype(int)
     merged = merged.sort_values(["distancia_m", "en_misma_coord"], ascending=[False, False]).reset_index(drop=True)
 
-    # Agrupación de coordenadas apiladas (2 o más medidores instalados en la misma posición)
     df_stack_raw = merged[merged["en_misma_coord"] > 1].copy()
     if not df_stack_raw.empty:
         grp_stack = (
@@ -3104,7 +3103,6 @@ def _precalcular_tres_modos(
                     let countCacheados = 0;
                     let countNuevos = 0;
 
-                    // Pre-agrupar por coordenada exacta (6 decimales) para contar puntos apilados
                     poligonosData.forEach(function(p) {{
                         (p.puntos || []).forEach(function(pt) {{
                             const cKey = `${{Number(pt.lat).toFixed(6)}}_${{Number(pt.lon).toFixed(6)}}`;
@@ -3495,6 +3493,31 @@ st.markdown(
         overflow: hidden;
         text-overflow: ellipsis;
     }
+    .dist-kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: clamp(6px, 0.7vw, 12px);
+        width: 100%;
+        margin-bottom: 10px;
+    }
+    @media (max-width: 1440px) {
+        .dist-kpi-grid {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+    }
+    @media (max-width: 680px) {
+        .dist-kpi-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+    .tabla-blanca-letras-negras div[data-testid="stDataFrame"],
+    .tabla-blanca-letras-negras div[data-testid="stDataFrame"] > div,
+    .tabla-blanca-letras-negras div[data-testid="stDataFrame"] canvas,
+    .tabla-blanca-letras-negras div[data-testid="stDataFrame"] .dvn-scroller {
+        background-color: #ffffff !important;
+        color: #0f172a !important;
+        filter: none !important;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -3784,19 +3807,53 @@ def _pintar_dashboard_unico(modo_sel):
     st.markdown("<div style='margin-bottom: 8px;'></div>", unsafe_allow_html=True)
 
     with st.container(border=True):
+        render_grafico_barras_calendario(
+            df_lev_fechas_rango,
+            col_fecha_dt="fecha_dt",
+            col_valor=None,
+            titulo="Levantamientos por Día",
+            etiqueta_tooltip="Levantamientos",
+            key_prefix=f"dash_prin_lev_cal_{modo_sel}",
+            height=230,
+        )
+
+    st.markdown("<div style='margin-bottom: 8px;'></div>", unsafe_allow_html=True)
+
+    with st.container(border=True):
         st.markdown(
             "<p class='section-title'>Análisis de Distancia en Metros y Medidores Apilados en Misma Coordenada (EPSG:32613)</p>",
             unsafe_allow_html=True,
         )
-        m1, m2, m3, m4, m5, m6 = st.columns(6)
-        m1.metric("Emparejados (Predio_Viv)", f"{ad['n_emparejados']:,}")
-        m2.metric("Distancia Promedio", f"{ad['dist_prom_m']:,.2f} m")
-        m3.metric("Distancia Mediana", f"{ad['dist_med_m']:,.2f} m")
-        m4.metric("Distancia Máxima", f"{ad['dist_max_m']:,.2f} m")
-        m5.metric("Separación > 15 m", f"{ad['n_gt_15m']:,}")
-        m6.metric(
-            "Puntos Apilados",
-            f"{ad['n_puntos_apilados']:,} ({ad['n_med_apilados']:,} med.)",
+
+        tarjetas_dist = [
+            ("EMPAREJADOS (PREDIO_VIV)", f"{ad['n_emparejados']:,}", "fa-solid fa-link", "#16a34a"),
+            ("DISTANCIA PROMEDIO", f"{ad['dist_prom_m']:,.2f} m", "fa-solid fa-ruler", "#0284c7"),
+            ("DISTANCIA MEDIANA", f"{ad['dist_med_m']:,.2f} m", "fa-solid fa-ruler-horizontal", "#0d9488"),
+            ("DISTANCIA MÁXIMA", f"{ad['dist_max_m']:,.2f} m", "fa-solid fa-up-right-and-down-left-from-center", "#dc2626"),
+            ("SEPARACIÓN > 15 M", f"{ad['n_gt_15m']:,}", "fa-solid fa-triangle-exclamation", "#d97706"),
+            (
+                "PUNTOS APILADOS",
+                f"{ad['n_puntos_apilados']:,} ({ad['n_med_apilados']:,} med.)",
+                "fa-solid fa-layer-group",
+                "#7c3aed",
+            ),
+        ]
+
+        items_dist_html = []
+        for titulo_d, valor_d, icono_d, color_d in tarjetas_dist:
+            items_dist_html.append(
+                f'<div class="kpi-card-resp" style="background:{theme_snapshot["card_bg"]};border:1px solid {theme_snapshot["border"]};border-left:4px solid {color_d};">'
+                f'<i class="{icono_d} kpi-icon-resp" style="color:{color_d};"></i>'
+                f'<div class="kpi-body-resp">'
+                f'<div class="kpi-title-resp" title="{titulo_d}" style="color:{theme_snapshot["text_muted"]};">{titulo_d}</div>'
+                f'<div class="kpi-value-resp" title="{valor_d}" style="color:{theme_snapshot["text"]};">{valor_d}</div>'
+                f'</div>'
+                f'</div>'
+            )
+
+        st.markdown(
+            f'<div class="dist-kpi-grid">{"".join(items_dist_html)}</div>',
+            unsafe_allow_html=True,
         )
 
         c_rng, c_tbl = st.columns([0.9, 1.4], gap="medium")
@@ -3833,6 +3890,7 @@ def _pintar_dashboard_unico(modo_sel):
             )
 
         with c_tbl:
+            st.markdown('<div class="tabla-blanca-letras-negras">', unsafe_allow_html=True)
             tab_apilados, tab_todos_pares = st.tabs(
                 [
                     f"📍 Coordenadas Apiladas ({ad['n_puntos_apilados']:,})",
@@ -3860,19 +3918,7 @@ def _pintar_dashboard_unico(modo_sel):
                     )
                 else:
                     st.info("Sin coincidencias con coordenadas válidas entre levantamientos e instalaciones para calcular distancias.")
-
-    st.markdown("<div style='margin-bottom: 8px;'></div>", unsafe_allow_html=True)
-
-    with st.container(border=True):
-        render_grafico_barras_calendario(
-            df_lev_fechas_rango,
-            col_fecha_dt="fecha_dt",
-            col_valor=None,
-            titulo="Levantamientos por Día",
-            etiqueta_tooltip="Levantamientos",
-            key_prefix=f"dash_prin_lev_cal_{modo_sel}",
-            height=230,
-        )
+            st.markdown("</div>", unsafe_allow_html=True)
 
 
 if hasattr(st, "fragment"):

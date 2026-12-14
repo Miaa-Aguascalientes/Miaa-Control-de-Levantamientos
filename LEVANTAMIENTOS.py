@@ -1,5 +1,6 @@
 import datetime
 import gc
+import html as _html
 import json as _json
 import math
 import re
@@ -140,8 +141,8 @@ THEME = (
 
 dataframe_dark_filter_css = (
     """
-    div[data-testid="stDataFrame"] canvas,
-    div[data-testid="stDataFrame"] .dvn-scroller {
+    div[data-testid="stDataFrame"]:not(.tabla-blanca-letras-negras *) canvas,
+    div[data-testid="stDataFrame"]:not(.tabla-blanca-letras-negras *) .dvn-scroller {
         filter: invert(0.93) hue-rotate(180deg) contrast(1.04) !important;
     }
     """
@@ -394,6 +395,43 @@ def aplicar_estilo_plotly(fig, **kwargs):
     base_layout.update(kwargs)
     fig.update_layout(**base_layout)
     return fig
+
+
+def render_tabla_blanca_letras_negras(df_tbl, max_height_px=195):
+    if df_tbl is None or df_tbl.empty:
+        return
+    cols = [str(c) for c in df_tbl.columns]
+    ths = "".join(
+        f"<th>{_html.escape(col)}</th>"
+        for col in cols
+    )
+    rows_html = []
+    for _, r in df_tbl.iterrows():
+        tds = []
+        for col in cols:
+            val = r[col]
+            if pd.isna(val):
+                txt = ""
+            elif isinstance(val, float) and val.is_integer():
+                txt = f"{int(val):,}"
+            elif isinstance(val, (int, np.integer)):
+                txt = f"{int(val):,}"
+            elif isinstance(val, (float, np.floating)):
+                txt = f"{float(val):,.2f}"
+            else:
+                txt = str(val)
+            tds.append(f"<td>{_html.escape(txt)}</td>")
+        rows_html.append(f"<tr>{''.join(tds)}</tr>")
+
+    html_table = (
+        f'<div class="tbl-blanca-wrap" style="max-height:{int(max_height_px)}px;">'
+        f'<table class="tbl-blanca-grid">'
+        f"<thead><tr>{ths}</tr></thead>"
+        f"<tbody>{''.join(rows_html)}</tbody>"
+        f"</table>"
+        f"</div>"
+    )
+    st.markdown(html_table, unsafe_allow_html=True)
 
 
 def render_grafico_barras_calendario(
@@ -1704,11 +1742,6 @@ def _construir_df_fechas_levantamientos(gdf_lev_src, f_ini, f_fin):
 
 
 def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
-    """
-    Cruza medidores instalados con levantamientos por predio_viv normalizado,
-    calcula distancias euclidianas en metros reproyectando ambos conjuntos a EPSG:32613
-    (UTM Zona 13N para Aguascalientes) y detecta coordenadas apiladas (misma ubicación GPS).
-    """
     vacio = {
         "n_emparejados": 0,
         "dist_prom_m": 0.0,
@@ -3510,13 +3543,44 @@ st.markdown(
             grid-template-columns: repeat(2, minmax(0, 1fr));
         }
     }
-    .tabla-blanca-letras-negras div[data-testid="stDataFrame"],
-    .tabla-blanca-letras-negras div[data-testid="stDataFrame"] > div,
-    .tabla-blanca-letras-negras div[data-testid="stDataFrame"] canvas,
-    .tabla-blanca-letras-negras div[data-testid="stDataFrame"] .dvn-scroller {
+    .tbl-blanca-wrap {
+        width: 100%;
+        overflow: auto;
         background-color: #ffffff !important;
         color: #0f172a !important;
-        filter: none !important;
+        border: 1px solid #cbd5e1 !important;
+        border-radius: 8px !important;
+    }
+    .tbl-blanca-grid {
+        width: 100%;
+        border-collapse: collapse;
+        background-color: #ffffff !important;
+        color: #0f172a !important;
+        font-size: 12px;
+        font-family: sans-serif;
+    }
+    .tbl-blanca-grid thead th {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        background-color: #f1f5f9 !important;
+        color: #0f172a !important;
+        font-weight: 700 !important;
+        text-align: left;
+        padding: 7px 10px;
+        border-bottom: 1px solid #cbd5e1 !important;
+        white-space: nowrap;
+    }
+    .tbl-blanca-grid tbody td {
+        background-color: #ffffff !important;
+        color: #0f172a !important;
+        padding: 6px 10px;
+        border-bottom: 1px solid #e2e8f0 !important;
+        white-space: nowrap;
+    }
+    .tbl-blanca-grid tbody tr:hover td {
+        background-color: #f8fafc !important;
+        color: #0f172a !important;
     }
     </style>
     """,
@@ -3890,7 +3954,6 @@ def _pintar_dashboard_unico(modo_sel):
             )
 
         with c_tbl:
-            st.markdown('<div class="tabla-blanca-letras-negras">', unsafe_allow_html=True)
             tab_apilados, tab_todos_pares = st.tabs(
                 [
                     f"📍 Coordenadas Apiladas ({ad['n_puntos_apilados']:,})",
@@ -3899,26 +3962,15 @@ def _pintar_dashboard_unico(modo_sel):
             )
             with tab_apilados:
                 if ad["df_apilados"] is not None and not ad["df_apilados"].empty:
-                    st.dataframe(
-                        ad["df_apilados"],
-                        use_container_width=True,
-                        height=195,
-                        hide_index=True,
-                    )
+                    render_tabla_blanca_letras_negras(ad["df_apilados"], max_height_px=195)
                 else:
                     st.info("No se detectaron medidores instalados apilados en la misma coordenada.")
 
             with tab_todos_pares:
                 if ad["df_detalle"] is not None and not ad["df_detalle"].empty:
-                    st.dataframe(
-                        ad["df_detalle"].head(150),
-                        use_container_width=True,
-                        height=195,
-                        hide_index=True,
-                    )
+                    render_tabla_blanca_letras_negras(ad["df_detalle"].head(150), max_height_px=195)
                 else:
                     st.info("Sin coincidencias con coordenadas válidas entre levantamientos e instalaciones para calcular distancias.")
-            st.markdown("</div>", unsafe_allow_html=True)
 
 
 if hasattr(st, "fragment"):

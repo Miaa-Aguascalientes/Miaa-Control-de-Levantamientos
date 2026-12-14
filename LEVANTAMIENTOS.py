@@ -397,7 +397,7 @@ def aplicar_estilo_plotly(fig, **kwargs):
     return fig
 
 
-def render_tabla_blanca_letras_negras(df_tbl, max_height_px=195):
+def render_tabla_blanca_letras_negras(df_tbl, max_height_px=220):
     if df_tbl is None or df_tbl.empty:
         return
     cols = [str(c) for c in df_tbl.columns]
@@ -420,7 +420,18 @@ def render_tabla_blanca_letras_negras(df_tbl, max_height_px=195):
                 txt = f"{float(val):,.2f}"
             else:
                 txt = str(val)
-            tds.append(f"<td>{_html.escape(txt)}</td>")
+            badge_cls = ""
+            if col in ("Prioridad", "Severidad"):
+                up_t = txt.upper()
+                if "CRÍTICO" in up_t:
+                    badge_cls = " badge-critico"
+                elif "ALTO" in up_t:
+                    badge_cls = " badge-alto"
+                elif "MODERADO" in up_t or "MEDIO" in up_t:
+                    badge_cls = " badge-medio"
+                elif "OK" in up_t:
+                    badge_cls = " badge-ok"
+            tds.append(f'<td class="{badge_cls.strip()}">{_html.escape(txt)}</td>')
         rows_html.append(f"<tr>{''.join(tds)}</tr>")
 
     html_table = (
@@ -1409,7 +1420,7 @@ else:
     fids_disponibles = []
 
 # ==============================================================================
-# SECCIÓN 8: DASHBOARD PRINCIPAL + ANÁLISIS DE DISTANCIAS Y APILAMIENTOS
+# SECCIÓN 8: DASHBOARD PRINCIPAL + AUDITORÍA OPERATIVA GPS Y APILAMIENTOS
 # ==============================================================================
 
 
@@ -1741,20 +1752,51 @@ def _construir_df_fechas_levantamientos(gdf_lev_src, f_ini, f_fin):
     return pd.DataFrame({"fecha_dt": dt_ser.reset_index(drop=True)})
 
 
+def _clasificar_severidad_dist(d_val):
+    if d_val > 50.0:
+        return "CRÍTICO (> 50 m)"
+    if d_val > 15.0:
+        return "ALTO (15–50 m)"
+    if d_val > 5.0:
+        return "MODERADO (5–15 m)"
+    return "OK (≤ 5 m)"
+
+
+def _accion_por_dist(d_val, n_apil):
+    if n_apil >= 10:
+        return "Auditar cuadrilla y re-levantar GPS de todos los predios en el punto"
+    if d_val > 50.0:
+        return "Revisión urgente: validar predio real y corregir coordenada"
+    if n_apil > 1:
+        return "Verificar si es condominio/múltiple o punto pegado sin GPS"
+    if d_val > 15.0:
+        return "Inspeccionar desviación (> 15 m) en siguiente ronda de campo"
+    return "Dentro de tolerancia operativa"
+
+
 def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
     vacio = {
         "n_emparejados": 0,
+        "pct_dentro_15m": 0.0,
         "dist_prom_m": 0.0,
         "dist_med_m": 0.0,
+        "dist_p90_m": 0.0,
         "dist_max_m": 0.0,
         "n_gt_15m": 0,
         "n_gt_50m": 0,
+        "pct_gt_50m": 0.0,
         "n_puntos_apilados": 0,
         "n_med_apilados": 0,
+        "instalador_top_falla": "N/D",
+        "instalador_top_detalle": "",
+        "colonia_top_falla": "N/D",
+        "colonia_top_detalle": "",
         "rangos_labels": ["0-5 m", "5-15 m", "15-50 m", "> 50 m"],
         "rangos_vals": [0, 0, 0, 0],
         "df_detalle": pd.DataFrame(),
         "df_apilados": pd.DataFrame(),
+        "df_por_instalador": pd.DataFrame(),
+        "df_por_colonia": pd.DataFrame(),
         "pares_mapa": [],
     }
     if df_inst_sub is None or df_inst_sub.empty or gdf_lev_wgs is None or gdf_lev_wgs.empty:
@@ -1799,14 +1841,16 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
     col_dom_i = "domicilio" if "domicilio" in d_i.columns else None
     col_col_i = "colonia" if "colonia" in d_i.columns else None
     col_ext_i = "usuarioExterno" if "usuarioExterno" in d_i.columns else None
+    col_usr_i = "usuarioNombre" if "usuarioNombre" in d_i.columns else None
 
     df_i_red = pd.DataFrame({
         "_pv_norm": d_i["_pv_norm"].to_numpy(),
         "predio_viv": d_i[col_pv_inst].astype(str).to_numpy(),
         "serie": d_i[col_ser_i].fillna("").astype(str).to_numpy() if col_ser_i else np.array([""] * len(d_i)),
         "domicilio": d_i[col_dom_i].fillna("").astype(str).to_numpy() if col_dom_i else np.array([""] * len(d_i)),
-        "colonia": d_i[col_col_i].fillna("").astype(str).to_numpy() if col_col_i else np.array([""] * len(d_i)),
+        "colonia": d_i[col_col_i].fillna("SIN COLONIA").astype(str).str.strip().to_numpy() if col_col_i else np.array(["SIN COLONIA"] * len(d_i)),
         "tipo_instalador": np.where(d_i[col_ext_i].fillna(False).to_numpy(dtype=bool), "Externo", "MIAA") if col_ext_i else np.array(["MIAA"] * len(d_i)),
+        "operador": d_i[col_usr_i].fillna("NO ESPECIFICADO").astype(str).str.strip().to_numpy() if col_usr_i else np.array(["NO ESPECIFICADO"] * len(d_i)),
         "lat_inst": d_i["_lat_i"].to_numpy(dtype=float),
         "lon_inst": d_i["_lon_i"].to_numpy(dtype=float),
     }).drop_duplicates(subset=["_pv_norm"], keep="first")
@@ -1833,6 +1877,11 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
         return vacio
 
     merged["distancia_m"] = np.round(dists_m, 2)
+    merged["colonia_clean"] = np.where(
+        merged["colonia"].astype(str).str.strip() == "",
+        "SIN COLONIA",
+        merged["colonia"].astype(str).str.strip().str.upper(),
+    )
     merged["coord_key"] = (
         merged["lat_inst"].round(6).map(lambda x: f"{x:.6f}")
         + ", "
@@ -1840,6 +1889,11 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
     )
     conteo_coord = merged.groupby("coord_key")["predio_viv"].transform("count")
     merged["en_misma_coord"] = conteo_coord.astype(int)
+    merged["severidad"] = [_clasificar_severidad_dist(float(x)) for x in merged["distancia_m"]]
+    merged["accion_sugerida"] = [
+        _accion_por_dist(float(d_v), int(a_v))
+        for d_v, a_v in zip(merged["distancia_m"], merged["en_misma_coord"])
+    ]
     merged = merged.sort_values(["distancia_m", "en_misma_coord"], ascending=[False, False]).reset_index(drop=True)
 
     df_stack_raw = merged[merged["en_misma_coord"] > 1].copy()
@@ -1848,34 +1902,58 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
             df_stack_raw.groupby(["coord_key", "lat_inst", "lon_inst"], as_index=False)
             .agg(
                 total_medidores=("predio_viv", "count"),
+                predios_unicos=("_pv_norm", "nunique"),
                 instalador=("tipo_instalador", lambda s: ", ".join(sorted(set(s)))),
-                colonia=("colonia", lambda s: next((x for x in s if str(x).strip()), "N/D")),
+                colonia=("colonia_clean", lambda s: next((x for x in s if str(x).strip()), "SIN COLONIA")),
                 dist_prom_m=("distancia_m", "mean"),
                 dist_max_m=("distancia_m", "max"),
-                predios=("predio_viv", lambda s: ", ".join(s.tolist())),
-                series=("serie", lambda s: ", ".join([x for x in s.tolist() if str(x).strip()])),
+                predios=("predio_viv", lambda s: ", ".join(s.tolist()[:6]) + ("..." if len(s) > 6 else "")),
+                series=("serie", lambda s: ", ".join([x for x in s.tolist()[:5] if str(x).strip()])),
             )
             .sort_values(["total_medidores", "dist_max_m"], ascending=[False, False])
             .reset_index(drop=True)
         )
         grp_stack["dist_prom_m"] = grp_stack["dist_prom_m"].round(2)
         grp_stack["dist_max_m"] = grp_stack["dist_max_m"].round(2)
+        grp_stack["Prioridad"] = np.where(
+            grp_stack["total_medidores"] >= 10,
+            "CRÍTICO",
+            np.where(grp_stack["total_medidores"] >= 4, "ALTO", "MEDIO"),
+        )
+        grp_stack["Acción Recomendada"] = np.where(
+            grp_stack["total_medidores"] >= 10,
+            "Auditar cuadrilla y re-levantar GPS de todos los predios",
+            np.where(
+                grp_stack["dist_max_m"] > 50.0,
+                "Verificar ubicación real de predios y corregir coordenadas",
+                "Validar si es condominio/múltiple o captura sin GPS",
+            ),
+        )
 
         n_puntos_apilados = int(len(grp_stack))
         n_med_apilados = int(grp_stack["total_medidores"].sum())
 
         df_apilados_disp = grp_stack[
-            ["coord_key", "total_medidores", "instalador", "colonia", "dist_prom_m", "dist_max_m", "predios", "series"]
+            [
+                "Prioridad",
+                "coord_key",
+                "total_medidores",
+                "predios_unicos",
+                "instalador",
+                "colonia",
+                "dist_max_m",
+                "Acción Recomendada",
+                "predios",
+            ]
         ].rename(
             columns={
-                "coord_key": "Coordenada (Lat, Lon)",
-                "total_medidores": "Medidores Apilados",
+                "coord_key": "Coordenada",
+                "total_medidores": "Medidores",
+                "predios_unicos": "Predios",
                 "instalador": "Instalador",
                 "colonia": "Colonia",
-                "dist_prom_m": "Dist. Prom (m)",
                 "dist_max_m": "Dist. Máx (m)",
                 "predios": "Predios_Viv",
-                "series": "Series",
             }
         )
     else:
@@ -1883,10 +1961,83 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
         n_med_apilados = 0
         df_apilados_disp = pd.DataFrame()
 
+    # Resumen por Tipo de Instalador (Externo vs MIAA)
+    filas_inst = []
+    for inst_lbl, grp_i in merged.groupby("tipo_instalador"):
+        n_i = len(grp_i)
+        d_arr = grp_i["distancia_m"].to_numpy(dtype=float)
+        n_15 = int((d_arr > 15.0).sum())
+        n_50 = int((d_arr > 50.0).sum())
+        n_ap = int((grp_i["en_misma_coord"] > 1).sum())
+        pct_ok_i = round(float(((d_arr <= 15.0).sum() / n_i) * 100.0), 1) if n_i > 0 else 0.0
+        pct_50_i = round(float((n_50 / n_i) * 100.0), 1) if n_i > 0 else 0.0
+        p90_i = round(float(np.percentile(d_arr, 90)), 2) if n_i > 0 else 0.0
+        filas_inst.append({
+            "Instalador": inst_lbl,
+            "Emparejados": n_i,
+            "Precisión ≤15m (%)": pct_ok_i,
+            "Desvío >15m": n_15,
+            "Críticos >50m": n_50,
+            "% Crítico": pct_50_i,
+            "P90 (m)": p90_i,
+            "Apilados": n_ap,
+        })
+    df_por_instalador = (
+        pd.DataFrame(filas_inst).sort_values(["Desvío >15m", "Críticos >50m"], ascending=[False, False]).reset_index(drop=True)
+        if filas_inst
+        else pd.DataFrame()
+    )
+
+    # Resumen por Colonia (para priorizar cuadrillas de campo)
+    filas_col = []
+    for col_lbl, grp_c in merged.groupby("colonia_clean"):
+        n_c = len(grp_c)
+        d_c = grp_c["distancia_m"].to_numpy(dtype=float)
+        n_15_c = int((d_c > 15.0).sum())
+        n_50_c = int((d_c > 50.0).sum())
+        n_ap_c = int((grp_c["en_misma_coord"] > 1).sum())
+        if n_15_c > 0 or n_ap_c > 0:
+            filas_col.append({
+                "Colonia": col_lbl,
+                "Emparejados": n_c,
+                "Desvío >15m": n_15_c,
+                "Críticos >50m": n_50_c,
+                "Apilados": n_ap_c,
+                "Dist. Máx (m)": round(float(np.max(d_c)), 2),
+                "P90 (m)": round(float(np.percentile(d_c, 90)), 2),
+            })
+    df_por_colonia = (
+        pd.DataFrame(filas_col).sort_values(["Desvío >15m", "Apilados", "Dist. Máx (m)"], ascending=[False, False, False]).reset_index(drop=True)
+        if filas_col
+        else pd.DataFrame()
+    )
+
+    if not df_por_instalador.empty:
+        top_inst_row = df_por_instalador.iloc[0]
+        inst_top_name = str(top_inst_row["Instalador"])
+        inst_top_det = f"{int(top_inst_row['Desvío >15m']):,} >15m · P90 {float(top_inst_row['P90 (m)']):.1f}m"
+    else:
+        inst_top_name = "N/D"
+        inst_top_det = ""
+
+    if not df_por_colonia.empty:
+        top_col_row = df_por_colonia.iloc[0]
+        col_top_name = str(top_col_row["Colonia"])
+        col_top_det = f"{int(top_col_row['Desvío >15m']):,} >15m · {int(top_col_row['Apilados']):,} apil."
+    else:
+        col_top_name = "N/D"
+        col_top_det = ""
+
+    n_emp = int(len(dists_m))
+    n_gt_15 = int((dists_m > 15.0).sum())
+    n_gt_50 = int((dists_m > 50.0).sum())
+    pct_dentro_15 = round(float(((dists_m <= 15.0).sum() / n_emp) * 100.0), 1) if n_emp > 0 else 0.0
+    pct_gt_50 = round(float((n_gt_50 / n_emp) * 100.0), 1) if n_emp > 0 else 0.0
+
     r_0_5 = int((dists_m <= 5.0).sum())
     r_5_15 = int(((dists_m > 5.0) & (dists_m <= 15.0)).sum())
     r_15_50 = int(((dists_m > 15.0) & (dists_m <= 50.0)).sum())
-    r_gt_50 = int((dists_m > 50.0).sum())
+    r_gt_50 = n_gt_50
 
     top_pares = []
     for _, row_m in merged.head(350).iterrows():
@@ -1894,7 +2045,7 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
             "predio": str(row_m["predio_viv"]),
             "serie": str(row_m["serie"]),
             "domicilio": str(row_m["domicilio"]),
-            "colonia": str(row_m["colonia"]),
+            "colonia": str(row_m["colonia_clean"]),
             "instalador": str(row_m["tipo_instalador"]),
             "dist_m": float(row_m["distancia_m"]),
             "apilados": int(row_m["en_misma_coord"]),
@@ -1905,32 +2056,51 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
         })
 
     df_disp = merged[
-        ["predio_viv", "serie", "en_misma_coord", "tipo_instalador", "colonia", "domicilio", "distancia_m"]
+        [
+            "severidad",
+            "predio_viv",
+            "serie",
+            "distancia_m",
+            "en_misma_coord",
+            "tipo_instalador",
+            "colonia_clean",
+            "accion_sugerida",
+        ]
     ].rename(
         columns={
+            "severidad": "Severidad",
             "predio_viv": "Predio_Viv",
             "serie": "Serie",
+            "distancia_m": "Distancia (m)",
             "en_misma_coord": "En Mismo Punto",
             "tipo_instalador": "Instalador",
-            "colonia": "Colonia",
-            "domicilio": "Domicilio",
-            "distancia_m": "Distancia (m)",
+            "colonia_clean": "Colonia",
+            "accion_sugerida": "Acción Sugerida",
         }
     )
 
     return {
-        "n_emparejados": int(len(dists_m)),
+        "n_emparejados": n_emp,
+        "pct_dentro_15m": pct_dentro_15,
         "dist_prom_m": round(float(np.mean(dists_m)), 2),
         "dist_med_m": round(float(np.median(dists_m)), 2),
+        "dist_p90_m": round(float(np.percentile(dists_m, 90)), 2),
         "dist_max_m": round(float(np.max(dists_m)), 2),
-        "n_gt_15m": int((dists_m > 15.0).sum()),
-        "n_gt_50m": int(r_gt_50),
+        "n_gt_15m": n_gt_15,
+        "n_gt_50m": n_gt_50,
+        "pct_gt_50m": pct_gt_50,
         "n_puntos_apilados": n_puntos_apilados,
         "n_med_apilados": n_med_apilados,
+        "instalador_top_falla": inst_top_name,
+        "instalador_top_detalle": inst_top_det,
+        "colonia_top_falla": col_top_name,
+        "colonia_top_detalle": col_top_det,
         "rangos_labels": ["0-5 m", "5-15 m", "15-50 m", "> 50 m"],
         "rangos_vals": [r_0_5, r_5_15, r_15_50, r_gt_50],
         "df_detalle": df_disp,
         "df_apilados": df_apilados_disp,
+        "df_por_instalador": df_por_instalador,
+        "df_por_colonia": df_por_colonia,
         "pares_mapa": top_pares,
     }
 
@@ -3526,6 +3696,16 @@ st.markdown(
         overflow: hidden;
         text-overflow: ellipsis;
     }
+    .kpi-sub-resp {
+        width: 100%;
+        margin-top: 2px;
+        font-size: clamp(9px, 0.72vw, 11px);
+        font-weight: 600;
+        line-height: 1.15;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
     .dist-kpi-grid {
         display: grid;
         grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -3581,6 +3761,26 @@ st.markdown(
     .tbl-blanca-grid tbody tr:hover td {
         background-color: #f8fafc !important;
         color: #0f172a !important;
+    }
+    .tbl-blanca-grid tbody td.badge-critico {
+        background-color: #fee2e2 !important;
+        color: #991b1b !important;
+        font-weight: 700 !important;
+    }
+    .tbl-blanca-grid tbody td.badge-alto {
+        background-color: #fef3c7 !important;
+        color: #92400e !important;
+        font-weight: 700 !important;
+    }
+    .tbl-blanca-grid tbody td.badge-medio {
+        background-color: #e0f2fe !important;
+        color: #075985 !important;
+        font-weight: 700 !important;
+    }
+    .tbl-blanca-grid tbody td.badge-ok {
+        background-color: #dcfce7 !important;
+        color: #166534 !important;
+        font-weight: 700 !important;
     }
     </style>
     """,
@@ -3885,32 +4085,64 @@ def _pintar_dashboard_unico(modo_sel):
 
     with st.container(border=True):
         st.markdown(
-            "<p class='section-title'>Análisis de Distancia en Metros y Medidores Apilados en Misma Coordenada (EPSG:32613)</p>",
+            "<p class='section-title'>Auditoría Operativa de Desviación GPS y Apilamiento de Medidores (EPSG:32613)</p>",
             unsafe_allow_html=True,
         )
 
         tarjetas_dist = [
-            ("EMPAREJADOS (PREDIO_VIV)", f"{ad['n_emparejados']:,}", "fa-solid fa-link", "#16a34a"),
-            ("DISTANCIA PROMEDIO", f"{ad['dist_prom_m']:,.2f} m", "fa-solid fa-ruler", "#0284c7"),
-            ("DISTANCIA MEDIANA", f"{ad['dist_med_m']:,.2f} m", "fa-solid fa-ruler-horizontal", "#0d9488"),
-            ("DISTANCIA MÁXIMA", f"{ad['dist_max_m']:,.2f} m", "fa-solid fa-up-right-and-down-left-from-center", "#dc2626"),
-            ("SEPARACIÓN > 15 M", f"{ad['n_gt_15m']:,}", "fa-solid fa-triangle-exclamation", "#d97706"),
             (
-                "PUNTOS APILADOS",
-                f"{ad['n_puntos_apilados']:,} ({ad['n_med_apilados']:,} med.)",
+                "PRECISIÓN ≤ 15 M",
+                f"{ad['pct_dentro_15m']:.1f}%",
+                f"{max(0, ad['n_emparejados'] - ad['n_gt_15m']):,} de {ad['n_emparejados']:,} predios",
+                "fa-solid fa-bullseye",
+                "#16a34a",
+            ),
+            (
+                "DESVÍO CRÍTICO (> 50 M)",
+                f"{ad['n_gt_50m']:,}",
+                f"{ad['pct_gt_50m']:.1f}% del total · Máx {ad['dist_max_m']:,.1f} m",
+                "fa-solid fa-circle-exclamation",
+                "#dc2626",
+            ),
+            (
+                "P90 DE DESVIACIÓN",
+                f"{ad['dist_p90_m']:,.2f} m",
+                f"Mediana {ad['dist_med_m']:,.2f} m · Prom {ad['dist_prom_m']:,.2f} m",
+                "fa-solid fa-chart-line",
+                "#0284c7",
+            ),
+            (
+                "MEDIDORES APILADOS",
+                f"{ad['n_med_apilados']:,}",
+                f"en {ad['n_puntos_apilados']:,} coordenadas repetidas",
                 "fa-solid fa-layer-group",
                 "#7c3aed",
+            ),
+            (
+                "MAYOR DESVÍO (> 15 M)",
+                ad["instalador_top_falla"],
+                ad["instalador_top_detalle"],
+                "fa-solid fa-user-shield",
+                "#d97706",
+            ),
+            (
+                "COLONIA CRÍTICA",
+                ad["colonia_top_falla"],
+                ad["colonia_top_detalle"],
+                "fa-solid fa-map-pin",
+                "#e11d48",
             ),
         ]
 
         items_dist_html = []
-        for titulo_d, valor_d, icono_d, color_d in tarjetas_dist:
+        for titulo_d, valor_d, sub_d, icono_d, color_d in tarjetas_dist:
             items_dist_html.append(
                 f'<div class="kpi-card-resp" style="background:{theme_snapshot["card_bg"]};border:1px solid {theme_snapshot["border"]};border-left:4px solid {color_d};">'
                 f'<i class="{icono_d} kpi-icon-resp" style="color:{color_d};"></i>'
                 f'<div class="kpi-body-resp">'
                 f'<div class="kpi-title-resp" title="{titulo_d}" style="color:{theme_snapshot["text_muted"]};">{titulo_d}</div>'
                 f'<div class="kpi-value-resp" title="{valor_d}" style="color:{theme_snapshot["text"]};">{valor_d}</div>'
+                f'<div class="kpi-sub-resp" title="{sub_d}" style="color:{theme_snapshot["text_muted"]};">{sub_d}</div>'
                 f'</div>'
                 f'</div>'
             )
@@ -3920,7 +4152,7 @@ def _pintar_dashboard_unico(modo_sel):
             unsafe_allow_html=True,
         )
 
-        c_rng, c_tbl = st.columns([0.9, 1.4], gap="medium")
+        c_rng, c_tbl = st.columns([0.85, 1.65], gap="medium")
         with c_rng:
             fig_rng = px.bar(
                 x=ad["rangos_labels"],
@@ -3937,11 +4169,11 @@ def _pintar_dashboard_unico(modo_sel):
             max_rng = max(ad["rangos_vals"]) if ad["rangos_vals"] else 10
             aplicar_estilo_plotly(
                 fig_rng,
-                margin=dict(t=16, b=24, l=30, r=12),
-                height=230,
+                margin=dict(t=18, b=24, l=30, r=12),
+                height=255,
                 xaxis=dict(title=None, tickfont=dict(size=10, color=THEME["plotly_font"])),
                 yaxis=dict(
-                    title="Casos",
+                    title="Predios",
                     range=[0, max_rng * 1.25 if max_rng > 0 else 10],
                     tickfont=dict(size=9.5, color=THEME["text_muted"]),
                 ),
@@ -3954,23 +4186,37 @@ def _pintar_dashboard_unico(modo_sel):
             )
 
         with c_tbl:
-            tab_apilados, tab_todos_pares = st.tabs(
+            tab_apilados, tab_todos_pares, tab_por_col, tab_por_inst = st.tabs(
                 [
-                    f"📍 Coordenadas Apiladas ({ad['n_puntos_apilados']:,})",
-                    f"📏 Todas las Distancias ({ad['n_emparejados']:,})",
+                    f"📍 Focos de Apilamiento ({ad['n_puntos_apilados']:,})",
+                    f"🚨 Auditoría por Predio ({ad['n_emparejados']:,})",
+                    f"🏘️ Por Colonia ({len(ad['df_por_colonia']):,})",
+                    f"👷 Por Instalador ({len(ad['df_por_instalador']):,})",
                 ]
             )
             with tab_apilados:
                 if ad["df_apilados"] is not None and not ad["df_apilados"].empty:
-                    render_tabla_blanca_letras_negras(ad["df_apilados"], max_height_px=195)
+                    render_tabla_blanca_letras_negras(ad["df_apilados"], max_height_px=215)
                 else:
                     st.info("No se detectaron medidores instalados apilados en la misma coordenada.")
 
             with tab_todos_pares:
                 if ad["df_detalle"] is not None and not ad["df_detalle"].empty:
-                    render_tabla_blanca_letras_negras(ad["df_detalle"].head(150), max_height_px=195)
+                    render_tabla_blanca_letras_negras(ad["df_detalle"].head(150), max_height_px=215)
                 else:
                     st.info("Sin coincidencias con coordenadas válidas entre levantamientos e instalaciones para calcular distancias.")
+
+            with tab_por_col:
+                if ad["df_por_colonia"] is not None and not ad["df_por_colonia"].empty:
+                    render_tabla_blanca_letras_negras(ad["df_por_colonia"], max_height_px=215)
+                else:
+                    st.info("No hay colonias con desvíos > 15 m o apilamientos en el rango seleccionado.")
+
+            with tab_por_inst:
+                if ad["df_por_instalador"] is not None and not ad["df_por_instalador"].empty:
+                    render_tabla_blanca_letras_negras(ad["df_por_instalador"], max_height_px=215)
+                else:
+                    st.info("Sin datos por instalador para el rango seleccionado.")
 
 
 if hasattr(st, "fragment"):

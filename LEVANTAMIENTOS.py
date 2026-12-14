@@ -23,7 +23,7 @@ from streamlit.components.v1 import html as _components_html
 # SECCIÓN 1: CONFIGURACIÓN GENERAL, ESTADO DE TEMA Y ESTILOS CSS DINÁMICOS
 # ==============================================================================
 st.set_page_config(
-    page_title="Dashboard Instalación Medidores Inteligentes",
+    page_title="Tablero de Levantamientos",
     page_icon="https://www.miaa.mx/favicon.ico",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -1058,7 +1058,7 @@ st.markdown(
     <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; margin-bottom: 15px; padding-bottom: 8px; border-bottom: 1px solid {THEME["border"]};">
         <div style="width: 180px;"></div>
         <div style="flex-grow: 1; text-align: center;">
-            <h1 style="color: {THEME["text"]}; font-size: 26px; margin: 0; font-weight: 800;">Dashboard instalación de medidores inteligentes</h1>
+            <h1 style="color: {THEME["text"]}; font-size: 26px; margin: 0; font-weight: 800;">Tablero de Levantamientos</h1>
         </div>
         <div style="width: 180px; text-align: right; color: {THEME["text_muted"]}; font-size: 14px; font-weight: 500;">
             Actualizado al: {fecha_actual_str}
@@ -1193,40 +1193,7 @@ filtro_personal_prin = st.sidebar.radio(
     key="seg_filtro_personal_principal",
 )
 
-st.sidebar.subheader("Polígonos")
-
-lista_poligonos = []
-if not df_metas_valido.empty and "Poligono_de_instalacion" in df_metas_valido.columns:
-    lista_poligonos = sorted(
-        [str(p) for p in df_metas_valido["Poligono_de_instalacion"].dropna().unique()],
-        key=lambda x: int(x) if x.isdigit() else x,
-    )
-
-for p in lista_poligonos:
-    if f"chk_pol_{p}" not in st.session_state:
-        st.session_state[f"chk_pol_{p}"] = True
-
-col_c1, col_c2 = st.sidebar.columns(2)
-if col_c1.button("Marcar todos"):
-    for p in lista_poligonos:
-        st.session_state[f"chk_pol_{p}"] = True
-
-if col_c2.button("Desmarcar"):
-    for p in lista_poligonos:
-        st.session_state[f"chk_pol_{p}"] = False
-
-with st.sidebar.container(height=220):
-    poligonos_seleccionados = []
-    for pol in lista_poligonos:
-        if st.checkbox(f"Polígono {pol}", key=f"chk_pol_{pol}"):
-            poligonos_seleccionados.append(pol)
-
-if not df_metas_valido.empty and "Poligono_de_instalacion" in df_metas_valido.columns:
-    df_metas_filtrado = df_metas_valido[
-        df_metas_valido["Poligono_de_instalacion"].astype(str).isin(poligonos_seleccionados)
-    ]
-else:
-    df_metas_filtrado = df_metas_valido
+df_metas_filtrado = df_metas_valido
 
 if col_fecha_ref and not df.empty and not df["fecha_dt"].isna().all():
     fechas_dt = df["fecha_dt"].dt.date
@@ -2023,18 +1990,6 @@ def _precalcular_tres_modos(
         else "null"
     )
 
-    if _df_metas_filt is not None and not _df_metas_filt.empty:
-        df_meta_base = _df_metas_filt.groupby(
-            ["Colonia_ATL", "Poligono_de_instalacion"], as_index=False
-        )["Usuarios_nueva_instalacion"].sum()
-        df_meta_base["colonia_key"] = (
-            df_meta_base["Colonia_ATL"].astype(str).str.strip().str.upper()
-        )
-    else:
-        df_meta_base = pd.DataFrame(
-            columns=["Colonia_ATL", "Poligono_de_instalacion", "Usuarios_nueva_instalacion", "colonia_key"]
-        )
-
     color_miaa_hex = "#d400ff" if es_oscuro_flag else "#9333ea"
     out = {}
 
@@ -2061,44 +2016,18 @@ def _precalcular_tres_modos(
             ext_s_sub = pd.Series(False, index=df_sub.index)
 
         tot_inst = len(df_sub)
+        if not df_sub.empty and "predio_viv" in df_sub.columns:
+            pv_inst_norm = df_sub["predio_viv"].map(_normalizar_predio_viv)
+            sin_lev_inst = int((~pv_inst_norm.isin(predios_levantados_set)).sum())
+        else:
+            sin_lev_inst = 0
+
         pct_av_lev = round((tot_lev_global / meta_tot_val) * 100, 2) if meta_tot_val > 0 else 0.0
         sin_crd = (
             int(df_sub["latitud"].isna().sum())
             if not df_sub.empty and "latitud" in df_sub.columns
             else 0
         )
-
-        if not df_meta_base.empty:
-            if not df_sub.empty and "colonia" in df_sub.columns:
-                col_k = df_sub["colonia"].astype(str).str.strip().str.upper()
-                conteo_c = (
-                    col_k.value_counts()
-                    .rename_axis("colonia_key")
-                    .reset_index(name="Med_Instalados_API")
-                )
-            else:
-                conteo_c = pd.DataFrame(columns=["colonia_key", "Med_Instalados_API"])
-
-            df_ef = pd.merge(df_meta_base, conteo_c, on="colonia_key", how="left")
-            df_ef["Med_Instalados_API"] = df_ef["Med_Instalados_API"].fillna(0).astype(int)
-            denom_e = df_ef["Usuarios_nueva_instalacion"].to_numpy(dtype=float)
-            numer_e = df_ef["Med_Instalados_API"].to_numpy(dtype=float)
-            pct_e = np.where(denom_e > 0, (numer_e / denom_e) * 100.0, 0.0)
-            df_ef["pct_sort"] = pct_e
-            df_ef = df_ef.sort_values(by="pct_sort", ascending=False).reset_index(drop=True)
-            df_ef["%"] = df_ef["pct_sort"].round(2).astype(str) + "%"
-            df_ef = df_ef.rename(
-                columns={
-                    "Colonia_ATL": "Colonia",
-                    "Usuarios_nueva_instalacion": "Med. a instalar",
-                    "Med_Instalados_API": "Med. instalados",
-                    "Poligono_de_instalacion": "Polígono",
-                }
-            )[["Colonia", "Med. a instalar", "Med. instalados", "%", "Polígono"]]
-        else:
-            df_ef = pd.DataFrame(
-                columns=["Colonia", "Med. a instalar", "Med. instalados", "%", "Polígono"]
-            )
 
         if not df_sub.empty and "latitud" in df_sub.columns and "longitud" in df_sub.columns:
             df_coords = df_sub.dropna(subset=["latitud", "longitud"]).copy()
@@ -3241,9 +3170,9 @@ def _precalcular_tres_modos(
             "tot_ext": tot_ext,
             "tot_miaa": tot_miaa,
             "tot_lev": tot_lev_global,
+            "sin_lev_inst": sin_lev_inst,
             "pct_av_lev": pct_av_lev,
             "sin_crd": sin_crd,
-            "df_ef": df_ef,
             "mapa_html": mapa_html,
             "tipo_labels": tipo_labels,
             "tipo_vals": tipo_vals,
@@ -3314,14 +3243,14 @@ st.markdown(
     <style>
     .kpi-grid-8 {
         display: grid;
-        grid-template-columns: repeat(6, minmax(0, 1fr));
+        grid-template-columns: repeat(7, minmax(0, 1fr));
         gap: clamp(6px, 0.7vw, 12px);
         width: 100%;
         margin-bottom: 8px;
     }
-    @media (max-width: 1360px) {
+    @media (max-width: 1440px) {
         .kpi-grid-8 {
-            grid-template-columns: repeat(3, minmax(0, 1fr));
+            grid-template-columns: repeat(4, minmax(0, 1fr));
         }
     }
     @media (max-width: 680px) {
@@ -3386,6 +3315,7 @@ def _pintar_dashboard_unico(modo_sel):
         ("INSTALADOS EXTERNOS", f"{est['tot_ext']:,}", "fa-solid fa-hard-hat", "#d97706"),
         ("INSTALADOS MIAA", f"{est['tot_miaa']:,}", "fa-solid fa-building-user", "#9333ea"),
         ("LEVANTAMIENTOS", f"{est['tot_lev']:,}", "fa-solid fa-map-location-dot", "#0d9488"),
+        ("SIN LEVANTAMIENTO", f"{est['sin_lev_inst']:,}", "fa-solid fa-location-crosshairs", "#ef4444"),
         ("AVANCE DE LEV", f"{est['pct_av_lev']}%", "fa-solid fa-percent", "#2563eb"),
         ("SIN COORDENADAS", f"{est['sin_crd']:,}", "fa-solid fa-triangle-exclamation", "#64748b"),
     ]
@@ -3668,21 +3598,6 @@ def _pintar_dashboard_unico(modo_sel):
             key_prefix=f"dash_prin_lev_cal_{modo_sel}",
             height=230,
         )
-
-    st.markdown("<div style='margin-top: 8px;'></div>", unsafe_allow_html=True)
-
-    with st.container(border=True):
-        st.markdown(
-            "<p class='section-title'>Eficiencia por Colonia y Polígono</p>",
-            unsafe_allow_html=True,
-        )
-        df_ef_show = est["df_ef"]
-        if not df_ef_show.empty:
-            st.dataframe(
-                df_ef_show, use_container_width=True, hide_index=True, height=330
-            )
-        else:
-            st.info("No se encontraron datos para los polígonos seleccionados.")
 
 
 if hasattr(st, "fragment"):

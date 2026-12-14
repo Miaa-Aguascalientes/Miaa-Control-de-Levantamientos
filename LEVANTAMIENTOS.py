@@ -197,7 +197,6 @@ custom_style = f"""
         color: {THEME["text"]} !important;
     }}
 
-    /* Selector segmentado (Todos / Miaa / Externo) en barra lateral */
     [data-testid="stSidebar"] div[role="radiogroup"] {{
         display: flex !important;
         flex-direction: row !important;
@@ -406,12 +405,6 @@ def render_grafico_barras_calendario(
     key_prefix="graf_cal",
     height=230,
 ):
-    """
-    Renderiza todos los días disponibles en df_fuente
-    (respetando el selector de fechas o filtros previos), con barras esbeltas
-    redondeadas, líneas punteadas horizontales, etiquetas del eje X espaciadas
-    automáticamente para evitar encimamientos y tooltip con fecha y día en español.
-    """
     meses_cortos_es = {
         1: "ene", 2: "feb", 3: "mar", 4: "abr",
         5: "may", 6: "jun", 7: "jul", 8: "ago",
@@ -1378,7 +1371,7 @@ else:
     fids_disponibles = []
 
 # ==============================================================================
-# SECCIÓN 8: DASHBOARD PRINCIPAL
+# SECCIÓN 8: DASHBOARD PRINCIPAL + ANÁLISIS DE DISTANCIAS EN METROS
 # ==============================================================================
 
 
@@ -1437,52 +1430,18 @@ def _formatear_diametro_medidor(val):
     s_norm = re.sub(r"\s+", " ", s.replace(",", ".")).strip()
     s_low = s_norm.lower()
     equivalencias = {
-        "0.5": '1/2"',
-        ".5": '1/2"',
-        "0.50": '1/2"',
-        "1/2": '1/2"',
-        "1/2 pulg": '1/2"',
-        "1/2 pulgadas": '1/2"',
-        "13": '1/2"',
-        "15": '1/2"',
-        "0.75": '3/4"',
-        ".75": '3/4"',
-        "3/4": '3/4"',
-        "3/4 pulg": '3/4"',
-        "3/4 pulgadas": '3/4"',
-        "19": '3/4"',
-        "20": '3/4"',
-        "1": '1"',
-        "1.0": '1"',
-        "1.00": '1"',
-        "25": '1"',
-        "1.25": '1 1/4"',
-        "1 1/4": '1 1/4"',
-        "32": '1 1/4"',
-        "1.5": '1 1/2"',
-        "1.50": '1 1/2"',
-        "1 1/2": '1 1/2"',
-        "38": '1 1/2"',
-        "40": '1 1/2"',
-        "2": '2"',
-        "2.0": '2"',
-        "2.00": '2"',
-        "50": '2"',
-        "3": '3"',
-        "3.0": '3"',
-        "3.00": '3"',
-        "75": '3"',
-        "80": '3"',
-        "4": '4"',
-        "4.0": '4"',
-        "4.00": '4"',
-        "100": '4"',
-        "6": '6"',
-        "6.0": '6"',
-        "150": '6"',
-        "8": '8"',
-        "8.0": '8"',
-        "200": '8"',
+        "0.5": '1/2"', ".5": '1/2"', "0.50": '1/2"', "1/2": '1/2"',
+        "1/2 pulg": '1/2"', "1/2 pulgadas": '1/2"', "13": '1/2"', "15": '1/2"',
+        "0.75": '3/4"', ".75": '3/4"', "3/4": '3/4"', "3/4 pulg": '3/4"',
+        "3/4 pulgadas": '3/4"', "19": '3/4"', "20": '3/4"',
+        "1": '1"', "1.0": '1"', "1.00": '1"', "25": '1"',
+        "1.25": '1 1/4"', "1 1/4": '1 1/4"', "32": '1 1/4"',
+        "1.5": '1 1/2"', "1.50": '1 1/2"', "1 1/2": '1 1/2"', "38": '1 1/2"', "40": '1 1/2"',
+        "2": '2"', "2.0": '2"', "2.00": '2"', "50": '2"',
+        "3": '3"', "3.0": '3"', "3.00": '3"', "75": '3"', "80": '3"',
+        "4": '4"', "4.0": '4"', "4.00": '4"', "100": '4"',
+        "6": '6"', "6.0": '6"', "150": '6"',
+        "8": '8"', "8.0": '8"', "200": '8"',
     }
     return equivalencias.get(s_low, f'{s_norm}"')
 
@@ -1714,10 +1673,6 @@ def _preparar_gdf_wgs84_rapido(gdf_in, geom_col_name="geom", conservar_fechas=Fa
 
 
 def _construir_df_fechas_levantamientos(gdf_lev_src, f_ini, f_fin):
-    """
-    Extrae la fecha de cada levantamiento de gdf_lev_src y filtra por [f_ini, f_fin]
-    cuando existan fechas válidas dentro del rango seleccionado.
-    """
     if gdf_lev_src is None or getattr(gdf_lev_src, "empty", True):
         return pd.DataFrame(columns=["fecha_dt"])
 
@@ -1746,6 +1701,147 @@ def _construir_df_fechas_levantamientos(gdf_lev_src, f_ini, f_fin):
             dt_ser = en_rango
 
     return pd.DataFrame({"fecha_dt": dt_ser.reset_index(drop=True)})
+
+
+def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
+    """
+    Cruza medidores instalados con levantamientos por predio_viv normalizado y
+    calcula distancias euclidianas en metros reproyectando ambos conjuntos a EPSG:32613
+    (UTM Zona 13N para Aguascalientes).
+    """
+    vacio = {
+        "n_emparejados": 0,
+        "dist_prom_m": 0.0,
+        "dist_med_m": 0.0,
+        "dist_max_m": 0.0,
+        "n_gt_15m": 0,
+        "n_gt_50m": 0,
+        "rangos_labels": ["0-5 m", "5-15 m", "15-50 m", "> 50 m"],
+        "rangos_vals": [0, 0, 0, 0],
+        "df_detalle": pd.DataFrame(),
+        "pares_mapa": [],
+    }
+    if df_inst_sub is None or df_inst_sub.empty or gdf_lev_wgs is None or gdf_lev_wgs.empty:
+        return vacio
+
+    col_pv_inst = next((c for c in ["predio_viv", "Predio_Viv", "PREDIO_VIV"] if c in df_inst_sub.columns), None)
+    if not col_pv_inst or "latitud" not in df_inst_sub.columns or "longitud" not in df_inst_sub.columns:
+        return vacio
+
+    d_i = df_inst_sub.copy()
+    d_i["_pv_norm"] = d_i[col_pv_inst].map(_normalizar_predio_viv)
+    d_i["_lat_i"] = pd.to_numeric(d_i["latitud"], errors="coerce")
+    d_i["_lon_i"] = pd.to_numeric(d_i["longitud"], errors="coerce")
+    d_i = d_i[
+        (d_i["_pv_norm"] != "")
+        & np.isfinite(d_i["_lat_i"])
+        & np.isfinite(d_i["_lon_i"])
+        & ~((d_i["_lat_i"] == 0.0) & (d_i["_lon_i"] == 0.0))
+    ].copy()
+    if d_i.empty:
+        return vacio
+
+    col_pv_lev = next((c for c in ["Predio_Viv", "predio_viv", "PREDIO_VIV"] if c in gdf_lev_wgs.columns), None)
+    if not col_pv_lev:
+        return vacio
+
+    g_l = gdf_lev_wgs.copy()
+    reps = g_l.geometry.representative_point()
+    g_l["_pv_norm"] = g_l[col_pv_lev].map(_normalizar_predio_viv)
+    g_l["_lat_l"] = reps.y.to_numpy(dtype=float)
+    g_l["_lon_l"] = reps.x.to_numpy(dtype=float)
+    g_l = g_l[
+        (g_l["_pv_norm"] != "")
+        & np.isfinite(g_l["_lat_l"])
+        & np.isfinite(g_l["_lon_l"])
+        & ~((g_l["_lat_l"] == 0.0) & (g_l["_lon_l"] == 0.0))
+    ].drop_duplicates(subset=["_pv_norm"], keep="first")
+    if g_l.empty:
+        return vacio
+
+    col_ser_i = next((c for c in ["serieMedidor", "serie"] if c in d_i.columns), None)
+    col_dom_i = "domicilio" if "domicilio" in d_i.columns else None
+    col_col_i = "colonia" if "colonia" in d_i.columns else None
+    col_ext_i = "usuarioExterno" if "usuarioExterno" in d_i.columns else None
+
+    df_i_red = pd.DataFrame({
+        "_pv_norm": d_i["_pv_norm"].to_numpy(),
+        "predio_viv": d_i[col_pv_inst].astype(str).to_numpy(),
+        "serie": d_i[col_ser_i].fillna("").astype(str).to_numpy() if col_ser_i else np.array([""] * len(d_i)),
+        "domicilio": d_i[col_dom_i].fillna("").astype(str).to_numpy() if col_dom_i else np.array([""] * len(d_i)),
+        "colonia": d_i[col_col_i].fillna("").astype(str).to_numpy() if col_col_i else np.array([""] * len(d_i)),
+        "tipo_instalador": np.where(d_i[col_ext_i].fillna(False).to_numpy(dtype=bool), "Externo", "MIAA") if col_ext_i else np.array(["MIAA"] * len(d_i)),
+        "lat_inst": d_i["_lat_i"].to_numpy(dtype=float),
+        "lon_inst": d_i["_lon_i"].to_numpy(dtype=float),
+    }).drop_duplicates(subset=["_pv_norm"], keep="first")
+
+    df_l_red = pd.DataFrame({
+        "_pv_norm": g_l["_pv_norm"].to_numpy(),
+        "lat_lev": g_l["_lat_l"].to_numpy(dtype=float),
+        "lon_lev": g_l["_lon_l"].to_numpy(dtype=float),
+    })
+
+    merged = pd.merge(df_i_red, df_l_red, on="_pv_norm", how="inner")
+    if merged.empty:
+        return vacio
+
+    transformer = Transformer.from_crs("EPSG:4326", "EPSG:32613", always_xy=True)
+    xi, yi = transformer.transform(merged["lon_inst"].to_numpy(), merged["lat_inst"].to_numpy())
+    xl, yl = transformer.transform(merged["lon_lev"].to_numpy(), merged["lat_lev"].to_numpy())
+
+    dists_m = np.hypot(np.asarray(xi, dtype=float) - np.asarray(xl, dtype=float), np.asarray(yi, dtype=float) - np.asarray(yl, dtype=float))
+    valid_d = np.isfinite(dists_m)
+    merged = merged.loc[valid_d].copy()
+    dists_m = dists_m[valid_d]
+    if len(dists_m) == 0:
+        return vacio
+
+    merged["distancia_m"] = np.round(dists_m, 2)
+    merged = merged.sort_values("distancia_m", ascending=False).reset_index(drop=True)
+
+    r_0_5 = int((dists_m <= 5.0).sum())
+    r_5_15 = int(((dists_m > 5.0) & (dists_m <= 15.0)).sum())
+    r_15_50 = int(((dists_m > 15.0) & (dists_m <= 50.0)).sum())
+    r_gt_50 = int((dists_m > 50.0).sum())
+
+    top_pares = []
+    for _, row_m in merged.head(300).iterrows():
+        top_pares.append({
+            "predio": str(row_m["predio_viv"]),
+            "serie": str(row_m["serie"]),
+            "domicilio": str(row_m["domicilio"]),
+            "colonia": str(row_m["colonia"]),
+            "instalador": str(row_m["tipo_instalador"]),
+            "dist_m": float(row_m["distancia_m"]),
+            "lat_i": float(row_m["lat_inst"]),
+            "lon_i": float(row_m["lon_inst"]),
+            "lat_l": float(row_m["lat_lev"]),
+            "lon_l": float(row_m["lon_lev"]),
+        })
+
+    df_disp = merged[["predio_viv", "serie", "tipo_instalador", "colonia", "domicilio", "distancia_m"]].rename(
+        columns={
+            "predio_viv": "Predio_Viv",
+            "serie": "Serie",
+            "tipo_instalador": "Instalador",
+            "colonia": "Colonia",
+            "domicilio": "Domicilio",
+            "distancia_m": "Distancia (m)",
+        }
+    )
+
+    return {
+        "n_emparejados": int(len(dists_m)),
+        "dist_prom_m": round(float(np.mean(dists_m)), 2),
+        "dist_med_m": round(float(np.median(dists_m)), 2),
+        "dist_max_m": round(float(np.max(dists_m)), 2),
+        "n_gt_15m": int((dists_m > 15.0).sum()),
+        "n_gt_50m": int(r_gt_50),
+        "rangos_labels": ["0-5 m", "5-15 m", "15-50 m", "> 50 m"],
+        "rangos_vals": [r_0_5, r_5_15, r_15_50, r_gt_50],
+        "df_detalle": df_disp,
+        "pares_mapa": top_pares,
+    }
 
 
 def _serializar_puntos_inst(df_sub_pts, ext_s_ref, color_miaa_hex, predios_lev_set):
@@ -2028,6 +2124,8 @@ def _precalcular_tres_modos(
             if not df_sub.empty and "latitud" in df_sub.columns
             else 0
         )
+
+        analisis_dist = _calcular_analisis_distancias_metros(df_sub, gdf_lev_wgs)
 
         if not df_sub.empty and "latitud" in df_sub.columns and "longitud" in df_sub.columns:
             df_coords = df_sub.dropna(subset=["latitud", "longitud"]).copy()
@@ -2371,7 +2469,7 @@ def _precalcular_tres_modos(
                 <button id="btnShowAllPts" class="btn-map-action" onclick="mostrarTodosPuntos()">
                     Mostrar todos
                 </button>
-                <button id="btnResetPts" class="btn-map-action" onclick="togglePoligono(null, null, false)">
+                <button id="btnResetPts" class="btn-map-action" onclick="togglePoligono(null)">
                     ✖ Ocultar puntos
                 </button>
                 <button id="btnClearBrowserCache" class="btn-map-action" title="Borrar caché de puntos en el navegador y recargar" onclick="limpiarCacheNavegador()">
@@ -2611,9 +2709,9 @@ def _precalcular_tres_modos(
                 const polGeojson = {gdf_geojson_str};
                 const colGeojson = {col_geojson_str};
                 const poligonosData = {_json.dumps(pol_js)};
+                const paresDistData = {_json.dumps(analisis_dist["pares_mapa"])};
 
                 const polLayerMap = {{}};
-                const polPopupMap = {{}};
                 const polCenterMap = {{}};
                 const ptsExtLayerMap = {{}};
                 const ptsMiaaLayerMap = {{}};
@@ -2644,6 +2742,7 @@ def _precalcular_tres_modos(
                 const fgExtFuera = L.layerGroup().addTo(map);
                 const fgMiaaFuera = L.layerGroup().addTo(map);
                 const fgLevActivo = L.layerGroup();
+                const fgDistLineas = L.layerGroup();
                 const fgBusquedaPin = L.layerGroup().addTo(map);
 
                 const indiceLevantamientos = [];
@@ -2776,47 +2875,8 @@ def _precalcular_tres_modos(
                     return !isNaN(num) && String(raw).trim() !== '' ? String(Math.trunc(num)) : String(raw).trim();
                 }}
 
-                function pickCampo(props, candidates) {{
-                    if (!props) return 'N/D';
-                    for (const k of candidates) {{
-                        if (props[k] !== undefined && props[k] !== null && String(props[k]).trim() !== '') {{
-                            return String(props[k]);
-                        }}
-                    }}
-                    return 'N/D';
-                }}
-
                 function filaPopup(etiqueta, valor) {{
                     return `<div class="pol-popup-row"><span class="pol-popup-k">${{etiqueta}}:</span><span class="pol-popup-v">${{valor}}</span></div>`;
-                }}
-
-                function buildPoligonoPopupHtml(props, fk, tituloCabecera) {{
-                    const p = props || {{}};
-                    const fidVal = fk || pickCampo(p, ['fid']);
-                    const nombreComVal = pickCampo(p, ['NOMBRE_COM', 'nombre_com']);
-                    const sectorVal = pickCampo(p, ['Sector', 'sector']);
-                    const distritoVal = pickCampo(p, ['Distrito', 'distrito']);
-                    const colAtlVal = pickCampo(p, ['Col_atl', 'col_atl', 'Colonia_ATL']);
-                    const secComVal = pickCampo(p, ['Sector_comercial', 'sector_comercial', '_sector_txt']);
-                    const medidoresVal = pickCampo(p, ['Medidores', 'medidores', '_med_db']);
-                    const areaKm2Val = pickCampo(p, ['area_km2', 'AREA_KM2']);
-                    const instApiVal = p._med_instalados !== undefined ? p._med_instalados : 0;
-                    const pctVal = p.porc_instalacion !== undefined ? p.porc_instalacion : 0;
-
-                    return (
-                        `<div class="pol-popup-grid">` +
-                        `<div class="pol-popup-title">${{tituloCabecera}} (FID: ${{fidVal}})</div>` +
-                        filaPopup('NOMBRE_COM', nombreComVal) +
-                        filaPopup('Sector', sectorVal) +
-                        filaPopup('Distrito', distritoVal) +
-                        filaPopup('Col_atl', colAtlVal) +
-                        filaPopup('Sector_comercial', secComVal) +
-                        filaPopup('Medidores', medidoresVal) +
-                        filaPopup('area_km2', areaKm2Val) +
-                        filaPopup('Instalados (API)', instApiVal) +
-                        filaPopup('Avance', `${{pctVal}}%`) +
-                        `</div>`
-                    );
                 }}
 
                 if (polGeojson) {{
@@ -2835,20 +2895,17 @@ def _precalcular_tres_modos(
                         }},
                         onEachFeature: function(feat, layer) {{
                             const fk = extraerFid(feat.properties);
-                            const popHtml = buildPoligonoPopupHtml(feat.properties, fk, 'Polígono Instalación MR');
                             if (fk) {{
                                 polLayerMap[fk] = layer;
-                                polPopupMap[fk] = popHtml;
                                 try {{
                                     if (layer.getBounds && layer.getBounds().isValid()) {{
                                         polCenterMap[fk] = layer.getBounds().getCenter();
                                     }}
                                 }} catch (e) {{}}
                             }}
-                            layer.bindPopup(popHtml, {{ maxWidth: 310 }});
                             layer.on('click', function(e) {{
                                 L.DomEvent.stopPropagation(e);
-                                if (fk) togglePoligono(fk, e.latlng, false);
+                                if (fk) togglePoligono(fk);
                             }});
                         }}
                     }}).addTo(fgPolMr);
@@ -2866,15 +2923,35 @@ def _precalcular_tres_modos(
                         }},
                         onEachFeature: function(feat, layer) {{
                             const fk = extraerFid(feat.properties);
-                            const popHtml = buildPoligonoPopupHtml(feat.properties, fk, 'Polígono Instalado');
-                            layer.bindPopup(popHtml, {{ maxWidth: 310 }});
                             layer.on('click', function(e) {{
                                 L.DomEvent.stopPropagation(e);
-                                if (fk) togglePoligono(fk, e.latlng, true);
+                                if (fk) togglePoligono(fk);
                             }});
                         }}
                     }}).addTo(fgPorcInst);
                 }}
+
+                paresDistData.forEach(function(pr) {{
+                    const colLinea = pr.dist_m > 50 ? '#ef4444' : (pr.dist_m > 15 ? '#f59e0b' : '#38bdf8');
+                    const pl = L.polyline([[pr.lat_i, pr.lon_i], [pr.lat_l, pr.lon_l]], {{
+                        renderer: canvasRenderer,
+                        color: colLinea,
+                        weight: 2,
+                        dashArray: '4,4',
+                        opacity: 0.85
+                    }});
+                    pl.bindPopup(
+                        `<div class="pol-popup-grid">` +
+                        `<div class="pol-popup-title">Separación Inst vs Lev (${{pr.predio}})</div>` +
+                        filaPopup('Distancia', `${{pr.dist_m.toFixed(2)}} m`) +
+                        filaPopup('Serie', pr.serie || 'N/D') +
+                        filaPopup('Instalador', pr.instalador || 'N/D') +
+                        filaPopup('Colonia', pr.colonia || 'N/D') +
+                        `</div>`,
+                        {{ maxWidth: 280 }}
+                    );
+                    pl.addTo(fgDistLineas);
+                }});
 
                 function crearMarkerInstalacion(pt, esFuera) {{
                     const colorEstado = pt.levantado ? '#16a34a' : '#ef4444';
@@ -3017,7 +3094,7 @@ def _precalcular_tres_modos(
                         const mk = L.marker([p.lat, p.lon], {{ icon: icon, zIndexOffset: 500 }}).addTo(fgBadges);
                         mk.on('click', function(e) {{
                             L.DomEvent.stopPropagation(e);
-                            togglePoligono(p.fid, polCenterMap[p.fid] || null, false);
+                            togglePoligono(p.fid);
                         }});
                     }});
 
@@ -3090,12 +3167,11 @@ def _precalcular_tres_modos(
                     document.getElementById('btnResetPts').style.display = 'block';
                 }}
 
-                function togglePoligono(fid, latlngPos, openPopupManual) {{
+                function togglePoligono(fid) {{
                     if (activoFid) {{
                         if (badgeElMap[activoFid]) badgeElMap[activoFid].classList.remove('pol-badge-active');
                         if (polLayerMap[activoFid]) {{
                             polLayerMap[activoFid].setStyle({{ weight: 1.6, fillOpacity: 0.24 }});
-                            polLayerMap[activoFid].closePopup();
                         }}
                     }}
 
@@ -3112,17 +3188,6 @@ def _precalcular_tres_modos(
                     if (badgeElMap[fid]) badgeElMap[fid].classList.add('pol-badge-active');
                     if (polLayerMap[fid]) {{
                         polLayerMap[fid].setStyle({{ weight: 3, fillOpacity: 0.42 }});
-                        const targetPos = latlngPos || polCenterMap[fid] || null;
-                        if (polPopupMap[fid] && targetPos) {{
-                            if (openPopupManual) {{
-                                L.popup({{ maxWidth: 310 }})
-                                    .setLatLng(targetPos)
-                                    .setContent(polPopupMap[fid])
-                                    .openOn(map);
-                            }} else {{
-                                polLayerMap[fid].openPopup(targetPos);
-                            }}
-                        }}
                     }}
                     document.getElementById('btnResetPts').style.display = 'block';
                 }}
@@ -3140,6 +3205,7 @@ def _precalcular_tres_modos(
                         "Polígonos de Colonias": fgColonias,
                         "Lotes (Predios_MR60ZLINK)": fgLotesActivo,
                         "Levantamientos": fgLevActivo,
+                        "Vectores Distancia (m)": fgDistLineas,
                         "Conteo por Polígono": fgBadges,
                         "Instalaciones Externo": fgExtActivo,
                         "Instalaciones MIAA": fgMiaaActivo,
@@ -3180,6 +3246,7 @@ def _precalcular_tres_modos(
             "cnt_reg": cnt_reg,
             "mes_labels": mes_lev_labels,
             "mes_vals": mes_lev_vals,
+            "analisis_dist": analisis_dist,
         }
 
     return out
@@ -3309,6 +3376,7 @@ st.markdown(
 
 def _pintar_dashboard_unico(modo_sel):
     est = paquete_modos[modo_sel]
+    ad = est["analisis_dist"]
 
     tarjetas_kpi = [
         ("INSTALADOS", f"{est['tot_inst']:,}", "fa-solid fa-circle-check", "#16a34a"),
@@ -3585,6 +3653,64 @@ def _pintar_dashboard_unico(modo_sel):
                         f'</div>',
                         unsafe_allow_html=True,
                     )
+
+    st.markdown("<div style='margin-bottom: 8px;'></div>", unsafe_allow_html=True)
+
+    with st.container(border=True):
+        st.markdown(
+            "<p class='section-title'>Análisis de Distancia en Metros: Levantamiento vs Instalación (EPSG:32613)</p>",
+            unsafe_allow_html=True,
+        )
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("Emparejados (Predio_Viv)", f"{ad['n_emparejados']:,}")
+        m2.metric("Distancia Promedio", f"{ad['dist_prom_m']:,.2f} m")
+        m3.metric("Distancia Mediana", f"{ad['dist_med_m']:,.2f} m")
+        m4.metric("Distancia Máxima", f"{ad['dist_max_m']:,.2f} m")
+        m5.metric("Separación > 15 m", f"{ad['n_gt_15m']:,}")
+
+        c_rng, c_tbl = st.columns([0.95, 1.35], gap="medium")
+        with c_rng:
+            fig_rng = px.bar(
+                x=ad["rangos_labels"],
+                y=ad["rangos_vals"],
+                text=ad["rangos_vals"],
+                color=ad["rangos_labels"],
+                color_discrete_sequence=["#22c55e", "#38bdf8", "#f59e0b", "#ef4444"],
+            )
+            fig_rng.update_traces(
+                textposition="outside",
+                textfont_size=10,
+                textfont_color=THEME["plotly_font"],
+            )
+            max_rng = max(ad["rangos_vals"]) if ad["rangos_vals"] else 10
+            aplicar_estilo_plotly(
+                fig_rng,
+                margin=dict(t=16, b=24, l=30, r=12),
+                height=210,
+                xaxis=dict(title=None, tickfont=dict(size=10, color=THEME["plotly_font"])),
+                yaxis=dict(
+                    title="Casos",
+                    range=[0, max_rng * 1.25 if max_rng > 0 else 10],
+                    tickfont=dict(size=9.5, color=THEME["text_muted"]),
+                ),
+                showlegend=False,
+            )
+            st.plotly_chart(
+                fig_rng,
+                use_container_width=True,
+                key=f"dash_prin_dist_rangos_{modo_sel}_{THEME['modo']}",
+            )
+
+        with c_tbl:
+            if ad["df_detalle"] is not None and not ad["df_detalle"].empty:
+                st.dataframe(
+                    ad["df_detalle"].head(100),
+                    use_container_width=True,
+                    height=210,
+                    hide_index=True,
+                )
+            else:
+                st.info("Sin coincidencias con coordenadas válidas entre levantamientos e instalaciones para calcular distancias.")
 
     st.markdown("<div style='margin-bottom: 8px;'></div>", unsafe_allow_html=True)
 

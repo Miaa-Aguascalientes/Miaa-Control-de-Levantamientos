@@ -401,12 +401,13 @@ def render_grafico_barras_calendario(
     df_fuente,
     col_fecha_dt="fecha_dt",
     col_valor=None,
-    titulo="Instalaciones por Día",
+    titulo="Levantamientos por Día",
+    etiqueta_tooltip="Levantamientos",
     key_prefix="graf_cal",
     height=230,
 ):
     """
-    Renderiza todos los días de instalaciones disponibles en df_fuente
+    Renderiza todos los días disponibles en df_fuente
     (respetando el selector de fechas o filtros previos), con barras esbeltas
     redondeadas, líneas punteadas horizontales, etiquetas del eje X espaciadas
     automáticamente para evitar encimamientos y tooltip con fecha y día en español.
@@ -512,7 +513,7 @@ def render_grafico_barras_calendario(
             ),
             hovertemplate=(
                 "<b>%{customdata[0]}</b><br>"
-                f"<span style='color:{THEME['text_muted']}'>Instalaciones:</span> "
+                f"<span style='color:{THEME['text_muted']}'>{etiqueta_tooltip}:</span> "
                 f"<b style='color:{color_barra}'>%{{customdata[1]:,}}</b>"
                 "<extra></extra>"
             ),
@@ -1719,7 +1720,7 @@ def _cargar_predios_lotes_cache(_eng_id_dummy=None):
         return None
 
 
-def _preparar_gdf_wgs84_rapido(gdf_in, geom_col_name="geom"):
+def _preparar_gdf_wgs84_rapido(gdf_in, geom_col_name="geom", conservar_fechas=False):
     if gdf_in is None or getattr(gdf_in, "empty", True) or not isinstance(gdf_in, gpd.GeoDataFrame):
         return None
     g_tmp = gdf_in.copy()
@@ -1735,13 +1736,49 @@ def _preparar_gdf_wgs84_rapido(gdf_in, geom_col_name="geom"):
     if str(g_tmp.crs) != "EPSG:4326":
         g_tmp = g_tmp.to_crs("EPSG:4326")
 
-    cols_drop = [
-        c for c in g_tmp.columns
-        if c != g_tmp.geometry.name and pd.api.types.is_datetime64_any_dtype(g_tmp[c])
-    ]
-    if cols_drop:
-        g_tmp = g_tmp.drop(columns=cols_drop)
+    if not conservar_fechas:
+        cols_drop = [
+            c for c in g_tmp.columns
+            if c != g_tmp.geometry.name and pd.api.types.is_datetime64_any_dtype(g_tmp[c])
+        ]
+        if cols_drop:
+            g_tmp = g_tmp.drop(columns=cols_drop)
     return g_tmp
+
+
+def _construir_df_fechas_levantamientos(gdf_lev_src, f_ini, f_fin):
+    """
+    Extrae la fecha de cada levantamiento de gdf_lev_src y filtra por [f_ini, f_fin]
+    cuando existan fechas válidas dentro del rango seleccionado.
+    """
+    if gdf_lev_src is None or getattr(gdf_lev_src, "empty", True):
+        return pd.DataFrame(columns=["fecha_dt"])
+
+    col_f = next(
+        (
+            c for c in [
+                "fechaRegistro", "fecharegistro", "fecha_registro",
+                "fecha", "Fecha", "fecha_levantamiento", "fechaLevantamiento",
+            ]
+            if c in gdf_lev_src.columns
+        ),
+        None,
+    )
+    if not col_f:
+        return pd.DataFrame(columns=["fecha_dt"])
+
+    dt_ser = pd.to_datetime(gdf_lev_src[col_f], errors="coerce")
+    dt_ser = dt_ser[dt_ser.notna()]
+    if dt_ser.empty:
+        return pd.DataFrame(columns=["fecha_dt"])
+
+    if f_ini is not None and f_fin is not None:
+        d_ser = dt_ser.dt.date
+        en_rango = dt_ser[(d_ser >= f_ini) & (d_ser <= f_fin)]
+        if not en_rango.empty:
+            dt_ser = en_rango
+
+    return pd.DataFrame({"fecha_dt": dt_ser.reset_index(drop=True)})
 
 
 def _serializar_puntos_inst(df_sub_pts, ext_s_ref, color_miaa_hex, predios_lev_set):
@@ -1823,6 +1860,9 @@ def _serializar_puntos_inst(df_sub_pts, ext_s_ref, color_miaa_hex, predios_lev_s
 gdf_levantamientos_src = _cargar_levantamientos_cache()
 gdf_predios_lotes_src = _cargar_predios_lotes_cache()
 df_diametros_padron = _cargar_diametros_padron_cache()
+df_lev_fechas_rango = _construir_df_fechas_levantamientos(
+    gdf_levantamientos_src, fecha_inicio, fecha_fin
+)
 
 if df_diametros_padron is not None and not df_diametros_padron.empty and "diametro_label" in df_diametros_padron.columns:
     vc_diam_global = df_diametros_padron["diametro_label"].value_counts()
@@ -1847,6 +1887,8 @@ def _precalcular_tres_modos(
     firma_col,
     firma_lev,
     firma_lotes,
+    f_ini_iso,
+    f_fin_iso,
     es_oscuro_flag,
     azul_texto_val,
     meta_tot_val,
@@ -1867,9 +1909,25 @@ def _precalcular_tres_modos(
         "#0ea5e9", "#d946ef", "#eab308", "#16a34a", "#2563eb",
     ]
 
-    gdf_lev_wgs = _preparar_gdf_wgs84_rapido(_gdf_lev, geom_col_name="geom")
-    gdf_lotes_wgs = _preparar_gdf_wgs84_rapido(_gdf_lotes, geom_col_name="geom")
+    gdf_lev_wgs = _preparar_gdf_wgs84_rapido(_gdf_lev, geom_col_name="geom", conservar_fechas=True)
+    gdf_lotes_wgs = _preparar_gdf_wgs84_rapido(_gdf_lotes, geom_col_name="geom", conservar_fechas=False)
     tot_lev_global = int(len(gdf_lev_wgs)) if gdf_lev_wgs is not None and not gdf_lev_wgs.empty else 0
+
+    f_ini_dt = datetime.date.fromisoformat(f_ini_iso) if f_ini_iso else None
+    f_fin_dt = datetime.date.fromisoformat(f_fin_iso) if f_fin_iso else None
+    df_lev_fechas_local = _construir_df_fechas_levantamientos(gdf_lev_wgs, f_ini_dt, f_fin_dt)
+
+    if df_lev_fechas_local is not None and not df_lev_fechas_local.empty and "fecha_dt" in df_lev_fechas_local.columns:
+        per_lev = df_lev_fechas_local["fecha_dt"].dropna().dt.to_period("M").value_counts().sort_index()
+        meses_es_m = {
+            1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril",
+            5: "Mayo", 6: "Junio", 7: "Julio", 8: "Agosto",
+            9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre",
+        }
+        mes_lev_labels = [f"{meses_es_m[p.month]} {p.year}" for p in per_lev.index]
+        mes_lev_vals = per_lev.values.tolist()
+    else:
+        mes_lev_labels, mes_lev_vals = ["Sin datos"], [0]
 
     predios_levantados_set = set()
     if gdf_lev_wgs is not None and not gdf_lev_wgs.empty:
@@ -1880,7 +1938,7 @@ def _precalcular_tres_modos(
 
     gdf_mr_prep = None
     if _gdf_mr is not None and not _gdf_mr.empty:
-        gdf_mr_prep = _preparar_gdf_wgs84_rapido(_gdf_mr, geom_col_name="geom")
+        gdf_mr_prep = _preparar_gdf_wgs84_rapido(_gdf_mr, geom_col_name="geom", conservar_fechas=False)
         if gdf_mr_prep is not None and not gdf_mr_prep.empty:
             gdf_mr_prep["_fid_key"] = [
                 _extraer_fid_prop(row) or str(idx)
@@ -3179,18 +3237,6 @@ def _precalcular_tres_modos(
             tipo_labels, tipo_vals = ["Sin Datos"], [0]
             cnt_cuad, cnt_reg = 0, 0
 
-        if not df_sub.empty and "fecha_dt" in df_sub.columns and not df_sub["fecha_dt"].isna().all():
-            per_s = df_sub["fecha_dt"].dropna().dt.to_period("M").value_counts().sort_index()
-            meses_es_m = {
-                1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril",
-                5: "Mayo", 6: "Junio", 7: "Julio", 8: "Agosto",
-                9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre",
-            }
-            mes_labels = [f"{meses_es_m[p.month]} {p.year}" for p in per_s.index]
-            mes_vals = per_s.values.tolist()
-        else:
-            mes_labels, mes_vals = ["Sin datos"], [0]
-
         out[modo_p] = {
             "tot_inst": tot_inst,
             "tot_ext": tot_ext,
@@ -3205,8 +3251,8 @@ def _precalcular_tres_modos(
             "tipo_vals": tipo_vals,
             "cnt_cuad": cnt_cuad,
             "cnt_reg": cnt_reg,
-            "mes_labels": mes_labels,
-            "mes_vals": mes_vals,
+            "mes_labels": mes_lev_labels,
+            "mes_vals": mes_lev_vals,
         }
 
     return out
@@ -3249,6 +3295,8 @@ paquete_modos = _precalcular_tres_modos(
     firma_col_str,
     firma_lev_str,
     firma_lotes_str,
+    fecha_inicio.isoformat() if fecha_inicio else "",
+    fecha_fin.isoformat() if fecha_fin else "",
     ES_OSCURO,
     AZUL_TEXTO,
     meta_total,
@@ -3334,21 +3382,6 @@ st.markdown(
 
 def _pintar_dashboard_unico(modo_sel):
     est = paquete_modos[modo_sel]
-
-    if modo_sel == "Miaa":
-        df_vista_prin = (
-            df_filtrado.iloc[~df_filtrado["usuarioExterno"].to_numpy(dtype=bool)]
-            if not df_filtrado.empty and "usuarioExterno" in df_filtrado.columns
-            else df_filtrado
-        )
-    elif modo_sel == "Externo":
-        df_vista_prin = (
-            df_filtrado.iloc[df_filtrado["usuarioExterno"].to_numpy(dtype=bool)]
-            if not df_filtrado.empty and "usuarioExterno" in df_filtrado.columns
-            else df_filtrado
-        )
-    else:
-        df_vista_prin = df_filtrado
 
     tarjetas_kpi = [
         ("META TOTAL", f"{meta_total:,}", "fa-solid fa-bullseye", "#0284c7"),
@@ -3506,7 +3539,7 @@ def _pintar_dashboard_unico(modo_sel):
         with fila_inf_1:
             with st.container(border=True):
                 st.markdown(
-                    "<p class='section-title'>Instalaciones por Mes</p>",
+                    "<p class='section-title'>Levantamientos por Mes</p>",
                     unsafe_allow_html=True,
                 )
                 mes_lbls = est["mes_labels"]
@@ -3549,7 +3582,7 @@ def _pintar_dashboard_unico(modo_sel):
                 st.plotly_chart(
                     fig_mes_h,
                     use_container_width=True,
-                    key=f"dash_prin_instalaciones_mes_{modo_sel}_{THEME['modo']}",
+                    key=f"dash_prin_levantamientos_mes_{modo_sel}_{THEME['modo']}",
                 )
 
         with fila_inf_2:
@@ -3631,11 +3664,12 @@ def _pintar_dashboard_unico(modo_sel):
 
     with st.container(border=True):
         render_grafico_barras_calendario(
-            df_vista_prin,
+            df_lev_fechas_rango,
             col_fecha_dt="fecha_dt",
             col_valor=None,
-            titulo="Instalaciones por Día",
-            key_prefix=f"dash_prin_cal_{modo_sel}",
+            titulo="Levantamientos por Día",
+            etiqueta_tooltip="Levantamientos",
+            key_prefix=f"dash_prin_lev_cal_{modo_sel}",
             height=230,
         )
 

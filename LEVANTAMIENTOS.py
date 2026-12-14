@@ -1202,7 +1202,7 @@ meta_total = (
 )
 
 # ==============================================================================
-# SECCIÓN 6.5: PROCESAMIENTO GLOBAL DE POLÍGONOS DE INSTALACIÓN (Poligono_inst_MR — colonias_mr60k)
+# SECCIÓN 6.5: PROCESAMIENTO GLOBAL DE POLÍGONOS DE INSTALACIÓN
 # ==============================================================================
 poligonos_procesados = {}
 lat_acumuladas, lon_acumuladas = [], []
@@ -1371,7 +1371,7 @@ else:
     fids_disponibles = []
 
 # ==============================================================================
-# SECCIÓN 8: DASHBOARD PRINCIPAL + ANÁLISIS DE DISTANCIAS EN METROS
+# SECCIÓN 8: DASHBOARD PRINCIPAL + ANÁLISIS DE DISTANCIAS Y APILAMIENTOS
 # ==============================================================================
 
 
@@ -1705,9 +1705,9 @@ def _construir_df_fechas_levantamientos(gdf_lev_src, f_ini, f_fin):
 
 def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
     """
-    Cruza medidores instalados con levantamientos por predio_viv normalizado y
+    Cruza medidores instalados con levantamientos por predio_viv normalizado,
     calcula distancias euclidianas en metros reproyectando ambos conjuntos a EPSG:32613
-    (UTM Zona 13N para Aguascalientes).
+    (UTM Zona 13N para Aguascalientes) y detecta coordenadas apiladas (misma ubicación GPS).
     """
     vacio = {
         "n_emparejados": 0,
@@ -1716,9 +1716,12 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
         "dist_max_m": 0.0,
         "n_gt_15m": 0,
         "n_gt_50m": 0,
+        "n_puntos_apilados": 0,
+        "n_med_apilados": 0,
         "rangos_labels": ["0-5 m", "5-15 m", "15-50 m", "> 50 m"],
         "rangos_vals": [0, 0, 0, 0],
         "df_detalle": pd.DataFrame(),
+        "df_apilados": pd.DataFrame(),
         "pares_mapa": [],
     }
     if df_inst_sub is None or df_inst_sub.empty or gdf_lev_wgs is None or gdf_lev_wgs.empty:
@@ -1797,7 +1800,56 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
         return vacio
 
     merged["distancia_m"] = np.round(dists_m, 2)
-    merged = merged.sort_values("distancia_m", ascending=False).reset_index(drop=True)
+    merged["coord_key"] = (
+        merged["lat_inst"].round(6).map(lambda x: f"{x:.6f}")
+        + ", "
+        + merged["lon_inst"].round(6).map(lambda x: f"{x:.6f}")
+    )
+    conteo_coord = merged.groupby("coord_key")["predio_viv"].transform("count")
+    merged["en_misma_coord"] = conteo_coord.astype(int)
+    merged = merged.sort_values(["distancia_m", "en_misma_coord"], ascending=[False, False]).reset_index(drop=True)
+
+    # Agrupación de coordenadas apiladas (2 o más medidores instalados en la misma posición)
+    df_stack_raw = merged[merged["en_misma_coord"] > 1].copy()
+    if not df_stack_raw.empty:
+        grp_stack = (
+            df_stack_raw.groupby(["coord_key", "lat_inst", "lon_inst"], as_index=False)
+            .agg(
+                total_medidores=("predio_viv", "count"),
+                instalador=("tipo_instalador", lambda s: ", ".join(sorted(set(s)))),
+                colonia=("colonia", lambda s: next((x for x in s if str(x).strip()), "N/D")),
+                dist_prom_m=("distancia_m", "mean"),
+                dist_max_m=("distancia_m", "max"),
+                predios=("predio_viv", lambda s: ", ".join(s.tolist())),
+                series=("serie", lambda s: ", ".join([x for x in s.tolist() if str(x).strip()])),
+            )
+            .sort_values(["total_medidores", "dist_max_m"], ascending=[False, False])
+            .reset_index(drop=True)
+        )
+        grp_stack["dist_prom_m"] = grp_stack["dist_prom_m"].round(2)
+        grp_stack["dist_max_m"] = grp_stack["dist_max_m"].round(2)
+
+        n_puntos_apilados = int(len(grp_stack))
+        n_med_apilados = int(grp_stack["total_medidores"].sum())
+
+        df_apilados_disp = grp_stack[
+            ["coord_key", "total_medidores", "instalador", "colonia", "dist_prom_m", "dist_max_m", "predios", "series"]
+        ].rename(
+            columns={
+                "coord_key": "Coordenada (Lat, Lon)",
+                "total_medidores": "Medidores Apilados",
+                "instalador": "Instalador",
+                "colonia": "Colonia",
+                "dist_prom_m": "Dist. Prom (m)",
+                "dist_max_m": "Dist. Máx (m)",
+                "predios": "Predios_Viv",
+                "series": "Series",
+            }
+        )
+    else:
+        n_puntos_apilados = 0
+        n_med_apilados = 0
+        df_apilados_disp = pd.DataFrame()
 
     r_0_5 = int((dists_m <= 5.0).sum())
     r_5_15 = int(((dists_m > 5.0) & (dists_m <= 15.0)).sum())
@@ -1805,7 +1857,7 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
     r_gt_50 = int((dists_m > 50.0).sum())
 
     top_pares = []
-    for _, row_m in merged.head(300).iterrows():
+    for _, row_m in merged.head(350).iterrows():
         top_pares.append({
             "predio": str(row_m["predio_viv"]),
             "serie": str(row_m["serie"]),
@@ -1813,16 +1865,20 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
             "colonia": str(row_m["colonia"]),
             "instalador": str(row_m["tipo_instalador"]),
             "dist_m": float(row_m["distancia_m"]),
+            "apilados": int(row_m["en_misma_coord"]),
             "lat_i": float(row_m["lat_inst"]),
             "lon_i": float(row_m["lon_inst"]),
             "lat_l": float(row_m["lat_lev"]),
             "lon_l": float(row_m["lon_lev"]),
         })
 
-    df_disp = merged[["predio_viv", "serie", "tipo_instalador", "colonia", "domicilio", "distancia_m"]].rename(
+    df_disp = merged[
+        ["predio_viv", "serie", "en_misma_coord", "tipo_instalador", "colonia", "domicilio", "distancia_m"]
+    ].rename(
         columns={
             "predio_viv": "Predio_Viv",
             "serie": "Serie",
+            "en_misma_coord": "En Mismo Punto",
             "tipo_instalador": "Instalador",
             "colonia": "Colonia",
             "domicilio": "Domicilio",
@@ -1837,9 +1893,12 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
         "dist_max_m": round(float(np.max(dists_m)), 2),
         "n_gt_15m": int((dists_m > 15.0).sum()),
         "n_gt_50m": int(r_gt_50),
+        "n_puntos_apilados": n_puntos_apilados,
+        "n_med_apilados": n_med_apilados,
         "rangos_labels": ["0-5 m", "5-15 m", "15-50 m", "> 50 m"],
         "rangos_vals": [r_0_5, r_5_15, r_15_50, r_gt_50],
         "df_detalle": df_disp,
+        "df_apilados": df_apilados_disp,
         "pares_mapa": top_pares,
     }
 
@@ -2422,8 +2481,8 @@ def _precalcular_tres_modos(
                     font-size: 11px;
                     line-height: 1.38;
                     color: {_theme_snap["popup_text"]};
-                    min-width: 215px;
-                    max-height: 240px;
+                    min-width: 225px;
+                    max-height: 270px;
                     overflow-y: auto;
                 }}
                 .pol-popup-title {{
@@ -2446,6 +2505,19 @@ def _precalcular_tres_modos(
                 .pol-popup-v {{
                     font-weight: 700;
                     text-align: right;
+                }}
+                .stack-banner {{
+                    background: rgba(245, 158, 11, 0.16);
+                    border: 1px solid #f59e0b;
+                    border-radius: 5px;
+                    padding: 4px 6px;
+                    margin-bottom: 6px;
+                    font-size: 10.5px;
+                }}
+                .stack-item {{
+                    border-top: 1px dashed {_theme_snap["popup_border"]};
+                    padding-top: 4px;
+                    margin-top: 4px;
                 }}
             </style>
         </head>
@@ -2718,6 +2790,7 @@ def _precalcular_tres_modos(
                 const ptsLevLayerMap = {{}};
                 const lotesGeojsonMap = {{}};
                 const badgeElMap = {{}};
+                const coordClusterMap = new Map();
                 let activoFid = null;
 
                 const fgPolMr = L.layerGroup().addTo(map);
@@ -2796,7 +2869,7 @@ def _precalcular_tres_modos(
                         fillColor: '#facc15',
                         fillOpacity: 0.22
                     }}).addTo(fgBusquedaPin);
-                    anillo.bindPopup(popupHtml, {{ maxWidth: 300 }}).openPopup();
+                    anillo.bindPopup(popupHtml, {{ maxWidth: 320 }}).openPopup();
                     map.flyTo(latlng, Math.max(map.getZoom(), 17), {{ duration: 0.5 }});
                 }}
 
@@ -2940,24 +3013,55 @@ def _precalcular_tres_modos(
                         dashArray: '4,4',
                         opacity: 0.85
                     }});
+                    const avisoApilado = pr.apilados > 1
+                        ? `<div class="stack-banner"><b>⚠ Punto apilado:</b> ${{pr.apilados}} medidores instalados comparten esta misma coordenada GPS.</div>`
+                        : '';
                     pl.bindPopup(
                         `<div class="pol-popup-grid">` +
                         `<div class="pol-popup-title">Separación Inst vs Lev (${{pr.predio}})</div>` +
+                        avisoApilado +
                         filaPopup('Distancia', `${{pr.dist_m.toFixed(2)}} m`) +
+                        filaPopup('Medidores en origen', `${{pr.apilados}}`) +
                         filaPopup('Serie', pr.serie || 'N/D') +
                         filaPopup('Instalador', pr.instalador || 'N/D') +
                         filaPopup('Colonia', pr.colonia || 'N/D') +
                         `</div>`,
-                        {{ maxWidth: 280 }}
+                        {{ maxWidth: 300 }}
                     );
                     pl.addTo(fgDistLineas);
                 }});
 
-                function crearMarkerInstalacion(pt, esFuera) {{
+                function construirPopupInstalacion(pt, esFuera, grupoApilado) {{
+                    const totalEnPunto = grupoApilado ? grupoApilado.length : 1;
+                    if (totalEnPunto > 1) {{
+                        const extCount = grupoApilado.filter(function(x) {{ return x.ext; }}).length;
+                        const miaaCount = totalEnPunto - extCount;
+                        const itemsHtml = grupoApilado.map(function(item, idx) {{
+                            const colorEst = item.levantado ? '#16a34a' : '#ef4444';
+                            const orig = item.ext ? 'Externo' : 'MIAA';
+                            return (
+                                `<div class="stack-item">` +
+                                `<b>#${{idx + 1}} · Predio: ${{item.predio}}</b> (${{orig}})<br>` +
+                                `<b>Serie:</b> ${{item.ser || 'N/D'}} · <b>Lev:</b> <span style="color:${{colorEst}};font-weight:700;">${{item.estado_lev}}</span><br>` +
+                                `<b>Cliente:</b> ${{item.nombre || 'N/D'}}<br>` +
+                                `<b>Fecha:</b> ${{item.fec || 'N/D'}} · <b>Lugar:</b> ${{item.lug || 'N/D'}}` +
+                                `</div>`
+                            );
+                        }}).join('');
+
+                        return (
+                            `<div class="pol-popup-grid">` +
+                            `<div class="pol-popup-title">📍 ${{totalEnPunto}} Medidores en esta Coordenada</div>` +
+                            `<div class="stack-banner"><b>Externo:</b> ${{extCount}} &nbsp;|&nbsp; <b>MIAA:</b> ${{miaaCount}}<br><b>Domicilio:</b> ${{pt.dom || 'N/D'}} (${{pt.col || 'N/D'}})</div>` +
+                            itemsHtml +
+                            `</div>`
+                        );
+                    }}
+
                     const colorEstado = pt.levantado ? '#16a34a' : '#ef4444';
                     const origenLabel = pt.ext ? 'Externo' : 'MIAA';
                     const zonaLabel = esFuera ? ' (Fuera de polígono)' : '';
-                    const popupHtml =
+                    return (
                         `<div style="font-size:11px;line-height:1.4;color:{_theme_snap["popup_text"]};">` +
                         `<b>Información del Servicio (${{origenLabel}}${{zonaLabel}})</b><br>` +
                         `<b>Levantamiento:</b> <span style="color:${{colorEstado}};font-weight:700;">${{pt.estado_lev}}</span><br>` +
@@ -2969,15 +3073,26 @@ def _precalcular_tres_modos(
                         `<b>Serie del Medidor:</b> ${{pt.ser}}<br>` +
                         `<b>Fecha de Instalación:</b> ${{pt.fec}}<br>` +
                         `<b>Lugar de Instalación:</b> ${{pt.lug}}` +
-                        `</div>`;
+                        `</div>`
+                    );
+                }}
+
+                function crearMarkerInstalacion(pt, esFuera, grupoApilado) {{
+                    const totalEnPunto = grupoApilado ? grupoApilado.length : 1;
+                    const esApilado = totalEnPunto > 1;
+                    const popupHtml = construirPopupInstalacion(pt, esFuera, grupoApilado);
                     const cm = L.circleMarker([pt.lat, pt.lon], {{
                         renderer: canvasRenderer,
-                        radius: pt.levantado ? 3.5 : 4.5,
-                        color: pt.color,
+                        radius: esApilado ? Math.min(4.5 + Math.log2(totalEnPunto) * 1.4, 9.5) : (pt.levantado ? 3.5 : 4.5),
+                        color: esApilado ? '#facc15' : pt.color,
                         fillColor: pt.color,
                         fillOpacity: 0.92,
-                        weight: pt.levantado ? 1 : 1.5
-                    }}).bindPopup(popupHtml, {{ maxWidth: 280 }});
+                        weight: esApilado ? 2.2 : (pt.levantado ? 1 : 1.5)
+                    }}).bindPopup(popupHtml, {{ maxWidth: 330 }});
+
+                    if (esApilado) {{
+                        cm.bindTooltip(`<b>${{totalEnPunto}} medidores</b> en este punto`, {{ direction: 'top', sticky: true }});
+                    }}
 
                     return {{ cm: cm, popupHtml: popupHtml }};
                 }}
@@ -2988,6 +3103,15 @@ def _precalcular_tres_modos(
                     const nuevosParaCache = [];
                     let countCacheados = 0;
                     let countNuevos = 0;
+
+                    // Pre-agrupar por coordenada exacta (6 decimales) para contar puntos apilados
+                    poligonosData.forEach(function(p) {{
+                        (p.puntos || []).forEach(function(pt) {{
+                            const cKey = `${{Number(pt.lat).toFixed(6)}}_${{Number(pt.lon).toFixed(6)}}`;
+                            if (!coordClusterMap.has(cKey)) coordClusterMap.set(cKey, []);
+                            coordClusterMap.get(cKey).push(pt);
+                        }});
+                    }});
 
                     poligonosData.forEach(function(p) {{
                         const esFuera = !!p.es_fuera;
@@ -3020,7 +3144,10 @@ def _precalcular_tres_modos(
                                 }});
                             }}
 
-                            const built = crearMarkerInstalacion(payloadPt, esFuera);
+                            const cKey = `${{Number(payloadPt.lat).toFixed(6)}}_${{Number(payloadPt.lon).toFixed(6)}}`;
+                            const grupoApilado = coordClusterMap.get(cKey) || [payloadPt];
+
+                            const built = crearMarkerInstalacion(payloadPt, esFuera, grupoApilado);
                             if (esFuera) {{
                                 if (payloadPt.ext) built.cm.addTo(fgExtFuera);
                                 else built.cm.addTo(fgMiaaFuera);
@@ -3658,17 +3785,21 @@ def _pintar_dashboard_unico(modo_sel):
 
     with st.container(border=True):
         st.markdown(
-            "<p class='section-title'>Análisis de Distancia en Metros: Levantamiento vs Instalación (EPSG:32613)</p>",
+            "<p class='section-title'>Análisis de Distancia en Metros y Medidores Apilados en Misma Coordenada (EPSG:32613)</p>",
             unsafe_allow_html=True,
         )
-        m1, m2, m3, m4, m5 = st.columns(5)
+        m1, m2, m3, m4, m5, m6 = st.columns(6)
         m1.metric("Emparejados (Predio_Viv)", f"{ad['n_emparejados']:,}")
         m2.metric("Distancia Promedio", f"{ad['dist_prom_m']:,.2f} m")
         m3.metric("Distancia Mediana", f"{ad['dist_med_m']:,.2f} m")
         m4.metric("Distancia Máxima", f"{ad['dist_max_m']:,.2f} m")
         m5.metric("Separación > 15 m", f"{ad['n_gt_15m']:,}")
+        m6.metric(
+            "Puntos Apilados",
+            f"{ad['n_puntos_apilados']:,} ({ad['n_med_apilados']:,} med.)",
+        )
 
-        c_rng, c_tbl = st.columns([0.95, 1.35], gap="medium")
+        c_rng, c_tbl = st.columns([0.9, 1.4], gap="medium")
         with c_rng:
             fig_rng = px.bar(
                 x=ad["rangos_labels"],
@@ -3686,7 +3817,7 @@ def _pintar_dashboard_unico(modo_sel):
             aplicar_estilo_plotly(
                 fig_rng,
                 margin=dict(t=16, b=24, l=30, r=12),
-                height=210,
+                height=230,
                 xaxis=dict(title=None, tickfont=dict(size=10, color=THEME["plotly_font"])),
                 yaxis=dict(
                     title="Casos",
@@ -3702,15 +3833,33 @@ def _pintar_dashboard_unico(modo_sel):
             )
 
         with c_tbl:
-            if ad["df_detalle"] is not None and not ad["df_detalle"].empty:
-                st.dataframe(
-                    ad["df_detalle"].head(100),
-                    use_container_width=True,
-                    height=210,
-                    hide_index=True,
-                )
-            else:
-                st.info("Sin coincidencias con coordenadas válidas entre levantamientos e instalaciones para calcular distancias.")
+            tab_apilados, tab_todos_pares = st.tabs(
+                [
+                    f"📍 Coordenadas Apiladas ({ad['n_puntos_apilados']:,})",
+                    f"📏 Todas las Distancias ({ad['n_emparejados']:,})",
+                ]
+            )
+            with tab_apilados:
+                if ad["df_apilados"] is not None and not ad["df_apilados"].empty:
+                    st.dataframe(
+                        ad["df_apilados"],
+                        use_container_width=True,
+                        height=195,
+                        hide_index=True,
+                    )
+                else:
+                    st.info("No se detectaron medidores instalados apilados en la misma coordenada.")
+
+            with tab_todos_pares:
+                if ad["df_detalle"] is not None and not ad["df_detalle"].empty:
+                    st.dataframe(
+                        ad["df_detalle"].head(150),
+                        use_container_width=True,
+                        height=195,
+                        hide_index=True,
+                    )
+                else:
+                    st.info("Sin coincidencias con coordenadas válidas entre levantamientos e instalaciones para calcular distancias.")
 
     st.markdown("<div style='margin-bottom: 8px;'></div>", unsafe_allow_html=True)
 

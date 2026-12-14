@@ -1774,8 +1774,8 @@ def _accion_por_dist(d_val, n_apil):
     return "Dentro de tolerancia operativa"
 
 
-def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
-    vacio = {
+def _analisis_vacio():
+    return {
         "n_emparejados": 0,
         "pct_dentro_15m": 0.0,
         "dist_prom_m": 0.0,
@@ -1799,6 +1799,10 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
         "df_por_colonia": pd.DataFrame(),
         "pares_mapa": [],
     }
+
+
+def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
+    vacio = _analisis_vacio()
     if df_inst_sub is None or df_inst_sub.empty or gdf_lev_wgs is None or gdf_lev_wgs.empty:
         return vacio
 
@@ -1961,7 +1965,6 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
         n_med_apilados = 0
         df_apilados_disp = pd.DataFrame()
 
-    # Resumen por Tipo de Instalador (Externo vs MIAA)
     filas_inst = []
     for inst_lbl, grp_i in merged.groupby("tipo_instalador"):
         n_i = len(grp_i)
@@ -1988,7 +1991,6 @@ def _calcular_analisis_distancias_metros(df_inst_sub, gdf_lev_wgs):
         else pd.DataFrame()
     )
 
-    # Resumen por Colonia (para priorizar cuadrillas de campo)
     filas_col = []
     for col_lbl, grp_c in merged.groupby("colonia_clean"):
         n_c = len(grp_c)
@@ -2204,7 +2206,7 @@ else:
 
 
 @st.cache_data(show_spinner=False)
-def _precalcular_tres_modos(
+def _precalcular_tres_modos_v2(
     firma_df,
     firma_metas,
     firma_mr,
@@ -3574,7 +3576,7 @@ def _precalcular_tres_modos(
             "cnt_reg": cnt_reg,
             "mes_labels": mes_lev_labels,
             "mes_vals": mes_lev_vals,
-            "analisis_dist": analisis_dist,
+            "analisis_dist_v2": analisis_dist,
         }
 
     return out
@@ -3610,7 +3612,7 @@ theme_snapshot = {
     "pol_line": THEME["pol_line"],
 }
 
-paquete_modos = _precalcular_tres_modos(
+paquete_modos = _precalcular_tres_modos_v2(
     firma_df_str,
     firma_metas_str,
     firma_mr_str,
@@ -3789,17 +3791,41 @@ st.markdown(
 
 
 def _pintar_dashboard_unico(modo_sel):
-    est = paquete_modos[modo_sel]
-    ad = est["analisis_dist"]
+    est = paquete_modos.get(modo_sel) or next(iter(paquete_modos.values()), {})
+    ad_raw = est.get("analisis_dist_v2") or est.get("analisis_dist") or {}
+    base_vacio = _analisis_vacio()
+    ad = {
+        "n_emparejados": int(ad_raw.get("n_emparejados", base_vacio["n_emparejados"])),
+        "pct_dentro_15m": float(ad_raw.get("pct_dentro_15m", base_vacio["pct_dentro_15m"])),
+        "dist_prom_m": float(ad_raw.get("dist_prom_m", base_vacio["dist_prom_m"])),
+        "dist_med_m": float(ad_raw.get("dist_med_m", base_vacio["dist_med_m"])),
+        "dist_p90_m": float(ad_raw.get("dist_p90_m", base_vacio["dist_p90_m"])),
+        "dist_max_m": float(ad_raw.get("dist_max_m", base_vacio["dist_max_m"])),
+        "n_gt_15m": int(ad_raw.get("n_gt_15m", base_vacio["n_gt_15m"])),
+        "n_gt_50m": int(ad_raw.get("n_gt_50m", base_vacio["n_gt_50m"])),
+        "pct_gt_50m": float(ad_raw.get("pct_gt_50m", base_vacio["pct_gt_50m"])),
+        "n_puntos_apilados": int(ad_raw.get("n_puntos_apilados", base_vacio["n_puntos_apilados"])),
+        "n_med_apilados": int(ad_raw.get("n_med_apilados", base_vacio["n_med_apilados"])),
+        "instalador_top_falla": str(ad_raw.get("instalador_top_falla", base_vacio["instalador_top_falla"])),
+        "instalador_top_detalle": str(ad_raw.get("instalador_top_detalle", base_vacio["instalador_top_detalle"])),
+        "colonia_top_falla": str(ad_raw.get("colonia_top_falla", base_vacio["colonia_top_falla"])),
+        "colonia_top_detalle": str(ad_raw.get("colonia_top_detalle", base_vacio["colonia_top_detalle"])),
+        "rangos_labels": ad_raw.get("rangos_labels", base_vacio["rangos_labels"]),
+        "rangos_vals": ad_raw.get("rangos_vals", base_vacio["rangos_vals"]),
+        "df_detalle": ad_raw.get("df_detalle", base_vacio["df_detalle"]),
+        "df_apilados": ad_raw.get("df_apilados", base_vacio["df_apilados"]),
+        "df_por_instalador": ad_raw.get("df_por_instalador", base_vacio["df_por_instalador"]),
+        "df_por_colonia": ad_raw.get("df_por_colonia", base_vacio["df_por_colonia"]),
+    }
 
     tarjetas_kpi = [
-        ("INSTALADOS", f"{est['tot_inst']:,}", "fa-solid fa-circle-check", "#16a34a"),
-        ("INSTALADOS EXTERNOS", f"{est['tot_ext']:,}", "fa-solid fa-hard-hat", "#d97706"),
-        ("INSTALADOS MIAA", f"{est['tot_miaa']:,}", "fa-solid fa-building-user", "#9333ea"),
-        ("LEVANTAMIENTOS", f"{est['tot_lev']:,}", "fa-solid fa-map-location-dot", "#0d9488"),
-        ("SIN LEVANTAMIENTO", f"{est['sin_lev_inst']:,}", "fa-solid fa-location-crosshairs", "#ef4444"),
-        ("AVANCE DE LEV", f"{est['pct_av_lev']}%", "fa-solid fa-percent", "#2563eb"),
-        ("SIN COORDENADAS", f"{est['sin_crd']:,}", "fa-solid fa-triangle-exclamation", "#64748b"),
+        ("INSTALADOS", f"{est.get('tot_inst', 0):,}", "fa-solid fa-circle-check", "#16a34a"),
+        ("INSTALADOS EXTERNOS", f"{est.get('tot_ext', 0):,}", "fa-solid fa-hard-hat", "#d97706"),
+        ("INSTALADOS MIAA", f"{est.get('tot_miaa', 0):,}", "fa-solid fa-building-user", "#9333ea"),
+        ("LEVANTAMIENTOS", f"{est.get('tot_lev', 0):,}", "fa-solid fa-map-location-dot", "#0d9488"),
+        ("SIN LEVANTAMIENTO", f"{est.get('sin_lev_inst', 0):,}", "fa-solid fa-location-crosshairs", "#ef4444"),
+        ("AVANCE DE LEV", f"{est.get('pct_av_lev', 0.0)}%", "fa-solid fa-percent", "#2563eb"),
+        ("SIN COORDENADAS", f"{est.get('sin_crd', 0):,}", "fa-solid fa-triangle-exclamation", "#64748b"),
     ]
 
     items_html = []
@@ -3827,7 +3853,7 @@ def _pintar_dashboard_unico(modo_sel):
                 "<p class='section-title'>Mapa de Instalaciones (Externo vs MIAA)</p>",
                 unsafe_allow_html=True,
             )
-            _components_html(est["mapa_html"], height=585, scrolling=False)
+            _components_html(est.get("mapa_html", ""), height=585, scrolling=False)
 
     with col_grid_der:
         fila_sup_1, fila_sup_2 = st.columns([1.15, 0.85], gap="medium")
@@ -3841,8 +3867,8 @@ def _pintar_dashboard_unico(modo_sel):
                 colores_pie = [AZUL_TEXTO, "#22c55e", "#f59e0b", "#d400ff", "#f43f5e", "#94a3b8"]
                 fig_pie = go.Figure(
                     go.Pie(
-                        labels=est["tipo_labels"],
-                        values=est["tipo_vals"],
+                        labels=est.get("tipo_labels", ["Sin Datos"]),
+                        values=est.get("tipo_vals", [0]),
                         hole=0.5,
                         domain=dict(x=[0.0, 0.62], y=[0.04, 0.96]),
                         textinfo="value+percent",
@@ -3881,8 +3907,8 @@ def _pintar_dashboard_unico(modo_sel):
                     "<p class='section-title'>Cuadro vs Registro</p>",
                     unsafe_allow_html=True,
                 )
-                cnt_cuadro = est["cnt_cuad"]
-                cnt_reg = est["cnt_reg"]
+                cnt_cuadro = int(est.get("cnt_cuad", 0))
+                cnt_reg = int(est.get("cnt_reg", 0))
                 tot_cr = cnt_cuadro + cnt_reg
 
                 if tot_cr > 0:
@@ -3950,8 +3976,8 @@ def _pintar_dashboard_unico(modo_sel):
                     "<p class='section-title'>Levantamientos por Mes</p>",
                     unsafe_allow_html=True,
                 )
-                mes_lbls = est["mes_labels"]
-                mes_vls = est["mes_vals"]
+                mes_lbls = est.get("mes_labels", ["Sin datos"])
+                mes_vls = est.get("mes_vals", [0])
                 colores_barras = [THEME["bar_even"], THEME["bar_odd"]] * ((len(mes_lbls) // 2) + 1)
                 max_cant = max(mes_vls) if mes_vls else 10
 

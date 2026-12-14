@@ -9,3 +9,6 @@ plotly
 streamlit-autorefresh
 bcrypt
 shapely
+geopandas
+pyproj
+pyogrio

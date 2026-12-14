@@ -2061,7 +2061,6 @@ def _precalcular_tres_modos(
             ext_s_sub = pd.Series(False, index=df_sub.index)
 
         tot_inst = len(df_sub)
-        pct_av = round((tot_inst / meta_tot_val) * 100, 2) if meta_tot_val > 0 else 0.0
         pct_av_lev = round((tot_lev_global / meta_tot_val) * 100, 2) if meta_tot_val > 0 else 0.0
         sin_crd = (
             int(df_sub["latitud"].isna().sum())
@@ -3242,7 +3241,6 @@ def _precalcular_tres_modos(
             "tot_ext": tot_ext,
             "tot_miaa": tot_miaa,
             "tot_lev": tot_lev_global,
-            "pct_av": pct_av,
             "pct_av_lev": pct_av_lev,
             "sin_crd": sin_crd,
             "df_ef": df_ef,
@@ -3316,14 +3314,14 @@ st.markdown(
     <style>
     .kpi-grid-8 {
         display: grid;
-        grid-template-columns: repeat(8, minmax(0, 1fr));
+        grid-template-columns: repeat(6, minmax(0, 1fr));
         gap: clamp(6px, 0.7vw, 12px);
         width: 100%;
         margin-bottom: 8px;
     }
     @media (max-width: 1360px) {
         .kpi-grid-8 {
-            grid-template-columns: repeat(4, minmax(0, 1fr));
+            grid-template-columns: repeat(3, minmax(0, 1fr));
         }
     }
     @media (max-width: 680px) {
@@ -3384,11 +3382,9 @@ def _pintar_dashboard_unico(modo_sel):
     est = paquete_modos[modo_sel]
 
     tarjetas_kpi = [
-        ("META TOTAL", f"{meta_total:,}", "fa-solid fa-bullseye", "#0284c7"),
         ("INSTALADOS", f"{est['tot_inst']:,}", "fa-solid fa-circle-check", "#16a34a"),
         ("INSTALADOS EXTERNOS", f"{est['tot_ext']:,}", "fa-solid fa-hard-hat", "#d97706"),
         ("INSTALADOS MIAA", f"{est['tot_miaa']:,}", "fa-solid fa-building-user", "#9333ea"),
-        ("AVANCE DE INT", f"{est['pct_av']}%", "fa-solid fa-chart-pie", "#e11d48"),
         ("LEVANTAMIENTOS", f"{est['tot_lev']:,}", "fa-solid fa-map-location-dot", "#0d9488"),
         ("AVANCE DE LEV", f"{est['pct_av_lev']}%", "fa-solid fa-percent", "#2563eb"),
         ("SIN COORDENADAS", f"{est['sin_crd']:,}", "fa-solid fa-triangle-exclamation", "#64748b"),

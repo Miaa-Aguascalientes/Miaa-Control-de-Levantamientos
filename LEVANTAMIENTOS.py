@@ -1536,10 +1536,10 @@ def _cargar_diametros_padron_cache(_eng_id_dummy=None):
         return pd.DataFrame(columns=["diametro_label"])
 
     consultas = [
-        'SELECT "Diametro_m", "_Fecha_instalacion" FROM "Usuarios"."usuarios_miaa_conmedidor" WHERE "_Fecha_instalacion" IS NOT NULL',
-        'SELECT diametro_m AS "Diametro_m", "_Fecha_instalacion" FROM "Usuarios"."usuarios_miaa_conmedidor" WHERE "_Fecha_instalacion" IS NOT NULL',
-        'SELECT "Diametro_m", _fecha_instalacion AS "_Fecha_instalacion" FROM "Usuarios"."usuarios_miaa_conmedidor" WHERE _fecha_instalacion IS NOT NULL',
-        'SELECT diametro_m AS "Diametro_m", _fecha_instalacion AS "_Fecha_instalacion" FROM "Usuarios"."usuarios_miaa_conmedidor" WHERE _fecha_instalacion IS NOT NULL',
+        'SELECT "Diametro_m", "_Fecha_instalacion" FROM "Medidores"."usuarios_miaa_conmedidor" WHERE "_Fecha_instalacion" IS NOT NULL',
+        'SELECT diametro_m AS "Diametro_m", "_Fecha_instalacion" FROM "Medidores"."usuarios_miaa_conmedidor" WHERE "_Fecha_instalacion" IS NOT NULL',
+        'SELECT "Diametro_m", _fecha_instalacion AS "_Fecha_instalacion" FROM "Medidores"."usuarios_miaa_conmedidor" WHERE _fecha_instalacion IS NOT NULL',
+        'SELECT diametro_m AS "Diametro_m", _fecha_instalacion AS "_Fecha_instalacion" FROM "Medidores"."usuarios_miaa_conmedidor" WHERE _fecha_instalacion IS NOT NULL',
         'SELECT "Diametro_m", "_Fecha_instalacion" FROM usuarios_miaa_conmedidor WHERE "_Fecha_instalacion" IS NOT NULL',
     ]
 

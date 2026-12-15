@@ -1540,6 +1540,10 @@ def _cargar_diametros_padron_cache(_eng_id_dummy=None):
         'SELECT diametro_m AS "Diametro_m", "_Fecha_instalacion" FROM "Medidores"."usuarios_miaa_conmedidor" WHERE "_Fecha_instalacion" IS NOT NULL',
         'SELECT "Diametro_m", _fecha_instalacion AS "_Fecha_instalacion" FROM "Medidores"."usuarios_miaa_conmedidor" WHERE _fecha_instalacion IS NOT NULL',
         'SELECT diametro_m AS "Diametro_m", _fecha_instalacion AS "_Fecha_instalacion" FROM "Medidores"."usuarios_miaa_conmedidor" WHERE _fecha_instalacion IS NOT NULL',
+        'SELECT "Diametro_m", "_Fecha_instalacion" FROM "Usuarios"."usuarios_miaa_conmedidor" WHERE "_Fecha_instalacion" IS NOT NULL',
+        'SELECT diametro_m AS "Diametro_m", "_Fecha_instalacion" FROM "Usuarios"."usuarios_miaa_conmedidor" WHERE "_Fecha_instalacion" IS NOT NULL',
+        'SELECT "Diametro_m", _fecha_instalacion AS "_Fecha_instalacion" FROM "Usuarios"."usuarios_miaa_conmedidor" WHERE _fecha_instalacion IS NOT NULL',
+        'SELECT diametro_m AS "Diametro_m", _fecha_instalacion AS "_Fecha_instalacion" FROM "Usuarios"."usuarios_miaa_conmedidor" WHERE _fecha_instalacion IS NOT NULL',
         'SELECT "Diametro_m", "_Fecha_instalacion" FROM usuarios_miaa_conmedidor WHERE "_Fecha_instalacion" IS NOT NULL',
     ]
 
@@ -1642,23 +1646,46 @@ def _cargar_levantamientos_cache(_eng_id_dummy=None):
     if eng is None:
         return None
 
-    sql_lev = (
-        'SELECT fid, serie, domicilio, colonia, "fechaRegistro", '
-        '"Predio_Viv", latitud, longitud, "Latitud", "Longitud", '
-        'ST_Transform(geom, 4326) AS geom '
-        'FROM "Medidores"."levantamientos" '
-        'WHERE geom IS NOT NULL'
-    )
-    try:
-        gdf_out = gpd.read_postgis(sql_lev, eng, geom_col="geom", crs="EPSG:4326")
-        if gdf_out is not None and not gdf_out.empty:
-            return gdf_out
-    except Exception:
-        pass
-    try:
-        return gpd.read_postgis('SELECT * FROM "Medidores"."levantamientos"', eng, geom_col="geom")
-    except Exception:
-        return None
+    consultas_lev = [
+        (
+            'SELECT fid, serie, domicilio, colonia, "fechaRegis" AS "fechaRegistro", '
+            '"Predio_Viv", latitud, longitud, "Latitud_1" AS "Latitud", "Longitud_1" AS "Longitud", '
+            'ST_Transform(geom, 4326) AS geom '
+            'FROM "Medidores"."Levantamiento" '
+            'WHERE geom IS NOT NULL'
+        ),
+        (
+            'SELECT fid, serie, domicilio, colonia, "fechaRegistro", '
+            '"Predio_Viv", latitud, longitud, "Latitud", "Longitud", '
+            'ST_Transform(geom, 4326) AS geom '
+            'FROM "Medidores"."levantamientos" '
+            'WHERE geom IS NOT NULL'
+        ),
+        (
+            'SELECT fid, serie, domicilio, colonia, "fechaRegistro", '
+            '"Predio_Viv", latitud, longitud, "Latitud", "Longitud", '
+            'ST_Transform(geom, 4326) AS geom '
+            'FROM "Usuarios"."levantamientos" '
+            'WHERE geom IS NOT NULL'
+        ),
+        'SELECT * FROM "Medidores"."Levantamiento"',
+        'SELECT * FROM "Medidores"."levantamientos"',
+        'SELECT * FROM "Usuarios"."levantamientos"',
+    ]
+
+    for sql_lev in consultas_lev:
+        try:
+            gdf_out = gpd.read_postgis(sql_lev, eng, geom_col="geom", crs="EPSG:4326")
+            if gdf_out is not None and not gdf_out.empty:
+                return gdf_out
+        except Exception:
+            try:
+                gdf_out = gpd.read_postgis(sql_lev, eng, geom_col="geom")
+                if gdf_out is not None and not gdf_out.empty:
+                    return gdf_out
+            except Exception:
+                continue
+    return None
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -1677,22 +1704,36 @@ def _cargar_predios_lotes_cache(_eng_id_dummy=None):
     if eng is None:
         return None
 
-    sql_lotes = (
-        'SELECT id, "Sector_comercial", '
-        'ST_SimplifyPreserveTopology(ST_Transform(geom, 4326), 0.000005) AS geom '
-        'FROM "Medidores"."Predios_MR60ZLINK" '
-        'WHERE geom IS NOT NULL'
-    )
-    try:
-        gdf_out = gpd.read_postgis(sql_lotes, eng, geom_col="geom", crs="EPSG:4326")
-        if gdf_out is not None and not gdf_out.empty:
-            return gdf_out
-    except Exception:
-        pass
-    try:
-        return gpd.read_postgis('SELECT id, "Sector_comercial", geom FROM "Medidores"."Predios_MR60ZLINK" WHERE geom IS NOT NULL', eng, geom_col="geom")
-    except Exception:
-        return None
+    consultas_lotes = [
+        (
+            'SELECT id, "Sector_comercial", '
+            'ST_SimplifyPreserveTopology(ST_Transform(geom, 4326), 0.000005) AS geom '
+            'FROM "Medidores"."Predios_MR60ZLINK" '
+            'WHERE geom IS NOT NULL'
+        ),
+        (
+            'SELECT id, "Sector_comercial", '
+            'ST_SimplifyPreserveTopology(ST_Transform(geom, 4326), 0.000005) AS geom '
+            'FROM "Usuarios"."Predios_MR60ZLINK" '
+            'WHERE geom IS NOT NULL'
+        ),
+        'SELECT id, "Sector_comercial", geom FROM "Medidores"."Predios_MR60ZLINK" WHERE geom IS NOT NULL',
+        'SELECT id, "Sector_comercial", geom FROM "Usuarios"."Predios_MR60ZLINK" WHERE geom IS NOT NULL',
+    ]
+
+    for sql_lotes in consultas_lotes:
+        try:
+            gdf_out = gpd.read_postgis(sql_lotes, eng, geom_col="geom", crs="EPSG:4326")
+            if gdf_out is not None and not gdf_out.empty:
+                return gdf_out
+        except Exception:
+            try:
+                gdf_out = gpd.read_postgis(sql_lotes, eng, geom_col="geom")
+                if gdf_out is not None and not gdf_out.empty:
+                    return gdf_out
+            except Exception:
+                continue
+    return None
 
 
 def _preparar_gdf_wgs84_rapido(gdf_in, geom_col_name="geom", conservar_fechas=False):
@@ -1728,7 +1769,7 @@ def _construir_df_fechas_levantamientos(gdf_lev_src, f_ini, f_fin):
     col_f = next(
         (
             c for c in [
-                "fechaRegistro", "fecharegistro", "fecha_registro",
+                "fechaRegistro", "fechaRegis", "fecharegistro", "fecha_registro",
                 "fecha", "Fecha", "fecha_levantamiento", "fechaLevantamiento",
             ]
             if c in gdf_lev_src.columns
@@ -2304,7 +2345,7 @@ def _precalcular_tres_modos_v2(
                 col_pv_l = next((c for c in ["Predio_Viv", "predio_viv", "PREDIO_VIV"] if c in joined_lev.columns), None)
                 col_dom_l = next((c for c in ["domicilio", "Domicilio", "DOMICILIO"] if c in joined_lev.columns), None)
                 col_col_l = next((c for c in ["colonia", "Colonia", "COLONIA"] if c in joined_lev.columns), None)
-                col_fec_l = next((c for c in ["fechaRegistro", "fecharegistro", "fecha_registro", "fecha"] if c in joined_lev.columns), None)
+                col_fec_l = next((c for c in ["fechaRegistro", "fechaRegis", "fecharegistro", "fecha_registro", "fecha"] if c in joined_lev.columns), None)
                 for fk_l, grp_l in joined_lev.groupby("_fid_key"):
                     grp_u = grp_l[~grp_l.index.duplicated(keep="first")]
                     lats_a = grp_u["_rep_lat"].to_numpy(dtype=float)
@@ -4253,3 +4294,4 @@ if hasattr(st, "fragment"):
     _fragmento_principal(filtro_personal_prin)
 else:
     _pintar_dashboard_unico(filtro_personal_prin)
+```[cite: 3, 5, 8]

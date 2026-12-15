@@ -1646,7 +1646,7 @@ def _cargar_levantamientos_cache(_eng_id_dummy=None):
         'SELECT fid, serie, domicilio, colonia, "fechaRegistro", '
         '"Predio_Viv", latitud, longitud, "Latitud", "Longitud", '
         'ST_Transform(geom, 4326) AS geom '
-        'FROM "Usuarios"."levantamientos" '
+        'FROM "Medidores"."levantamientos" '
         'WHERE geom IS NOT NULL'
     )
     try:
@@ -1656,7 +1656,7 @@ def _cargar_levantamientos_cache(_eng_id_dummy=None):
     except Exception:
         pass
     try:
-        return gpd.read_postgis('SELECT * FROM "Usuarios"."levantamientos"', eng, geom_col="geom")
+        return gpd.read_postgis('SELECT * FROM "Medidores"."levantamientos"', eng, geom_col="geom")
     except Exception:
         return None
 
